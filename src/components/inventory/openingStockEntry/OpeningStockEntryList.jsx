@@ -1,12 +1,56 @@
 import { useCallback, useEffect, useState } from "react";
 
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
 import openingStockEntryAPI from "../../../api/Inventory/openingStockEntryAPI";
+import itemAPI from "../../../api/itemAPI";
 import { toast } from "../../../utils/toast";
+import generateOpeningStockEntryPDF from "./OpeningStockEntryPDF";
 
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
 /* -------------------------------------------------------------------------- */
+
+const isObj = (v) => v !== null && typeof v === "object";
+
+const safeStr = (v) => {
+  if (v === undefined || v === null) return "";
+  const s = String(v).trim();
+  return s.length === 0 ? "" : s;
+};
+
+const safeNum = (v) => {
+  if (v === undefined || v === null || v === "") return 0;
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
+const pick = (...values) => {
+  for (const v of values) {
+    if (v !== undefined && v !== null && v !== "") return v;
+  }
+  return "";
+};
+
+/* Value of the first exact key with a primitive value, else first key matching the pattern */
+const pickKey = (obj, exactKeys, regex) => {
+  if (!isObj(obj)) return "";
+
+  const usable = (v) => v !== undefined && v !== null && v !== "" && !isObj(v);
+
+  for (const key of exactKeys) {
+    if (usable(obj[key])) return obj[key];
+  }
+
+  if (regex) {
+    const found = Object.keys(obj).find(
+      (key) => regex.test(key) && usable(obj[key]),
+    );
+    if (found) return obj[found];
+  }
+
+  return "";
+};
 
 const getItemCode = (item) => {
   if (!item) return "";
@@ -32,6 +76,88 @@ const getItemDescription = (item) => {
   );
 };
 
+/* Unit can be an object, an id or a plain text */
+const unitText = (u) => {
+  if (isObj(u)) {
+    return String(
+      pick(u.unitName, u.primaryUnit, u.name, u.unit, u.unitId, u.id),
+    );
+  }
+  return String(u ?? "");
+};
+
+const getItemUnit = (item) => {
+  if (!isObj(item)) return "";
+
+  const direct = unitText(
+    pick(
+      item.unit,
+      item.primaryUnits,
+      item.primaryUnit,
+      item.uom,
+      item.unitName,
+      item.unitId,
+    ),
+  );
+
+  if (direct) return direct;
+
+  const key = Object.keys(item).find(
+    (k) => /unit|uom/i.test(k) && item[k] !== null && item[k] !== "",
+  );
+
+  return key ? unitText(item[key]) : "";
+};
+
+/* getById may return the record, a one-item array, or a raw paramObjectsMap */
+const extractRecord = (response) => {
+  if (!response) return null;
+
+  if (Array.isArray(response)) {
+    return isObj(response[0]) ? response[0] : null;
+  }
+
+  const map = response?.paramObjectsMap || response?.data?.paramObjectsMap;
+
+  if (map) {
+    let record =
+      map.openStockEntryResponseVO ??
+      map.openStockEntryVO ??
+      map.openStockEntry ??
+      Object.values(map).find((v) => isObj(v));
+
+    if (Array.isArray(record)) record = record[0];
+
+    return isObj(record) ? record : null;
+  }
+
+  return isObj(response) ? response : null;
+};
+
+const findArray = (d, exactKeys, regex) => {
+  for (const key of exactKeys) {
+    if (Array.isArray(d[key]) && d[key].length) return d[key];
+  }
+
+  const found = Object.keys(d).find(
+    (key) => regex.test(key) && Array.isArray(d[key]) && d[key].length,
+  );
+
+  return found ? d[found] : [];
+};
+
+const QTY_KEYS = [
+  "quantity",
+  "qty",
+  "openingQty",
+  "openQty",
+  "openingQuantity",
+  "stockQty",
+  "stockQuantity",
+];
+const RATE_KEYS = ["rate", "unitRate", "itemRate", "price", "unitPrice"];
+const AMOUNT_KEYS = ["amount", "totalAmount", "value", "stockValue"];
+
 /* -------------------------------------------------------------------------- */
 /* Component                                                                  */
 /* -------------------------------------------------------------------------- */
@@ -44,10 +170,7 @@ const OpeningStockEntryList = ({
 }) => {
   const [stockData, setStockData] = useState([]);
   const [loading, setLoading] = useState(false);
-
-  /* ---------------------------------------------------------------------- */
-  /* Local Storage                                                          */
-  /* ---------------------------------------------------------------------- */
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = Number(localStorage.getItem("orgId"));
 
@@ -69,38 +192,10 @@ const OpeningStockEntryList = ({
     try {
       setLoading(true);
 
-      console.log("==================================================");
-
-      console.log("OPENING STOCK ENTRY - LOAD LIST");
-
-      console.log("==================================================");
-
-      console.log("ORG_ID:", ORG_ID);
-      console.log("BRANCH_ID:", BRANCH_ID);
-
-      /* ------------------------------------------------------------------ */
-      /* API CALL                                                           */
-      /* ------------------------------------------------------------------ */
-
       const response = await openingStockEntryAPI.getByOrgId(ORG_ID, BRANCH_ID);
 
-      console.log("Opening Stock Entry API Result:", response);
-
-      console.log("Is API Result Array:", Array.isArray(response));
-
-      /* ------------------------------------------------------------------ */
-      /* API already returns array                                          */
-      /* ------------------------------------------------------------------ */
-
+      // API already returns an array
       const list = Array.isArray(response) ? response : [];
-
-      console.log("Opening Stock Entry List:", list);
-
-      console.log("Opening Stock Entry Count:", list.length);
-
-      /* ------------------------------------------------------------------ */
-      /* Transform                                                          */
-      /* ------------------------------------------------------------------ */
 
       const transformedList = list.map((row) => {
         const item = row?.item;
@@ -117,68 +212,30 @@ const OpeningStockEntryList = ({
 
         const quantity = row?.qty ?? row?.quantity ?? "";
 
-        const transformedRow = {
-          /* ------------------------------------------------------------ */
-          /* Keep original backend response                              */
-          /* ------------------------------------------------------------ */
-
+        return {
+          // keep the original backend response
           ...row,
-
-          /* ------------------------------------------------------------ */
-          /* ID                                                           */
-          /* ------------------------------------------------------------ */
 
           id: row?.id ?? "",
 
-          /* ------------------------------------------------------------ */
-          /* Branch                                                       */
-          /* ------------------------------------------------------------ */
-
           branchId: row?.branch?.id ?? row?.branchId ?? null,
-
           branchCode: row?.branch?.branchCode || row?.branchCode || "",
-
           branchName: row?.branch?.branchName || row?.branchName || "",
 
-          /* ------------------------------------------------------------ */
-          /* Dates                                                        */
-          /* ------------------------------------------------------------ */
-
           asOnDate: row?.asOnDate || "",
-
           docDate: row?.docDate || "",
-
-          /* ------------------------------------------------------------ */
-          /* Document ID                                                  */
-          /* ------------------------------------------------------------ */
-
           docId: row?.docId || "",
 
-          /* ------------------------------------------------------------ */
-          /* Location                                                     */
-          /* ------------------------------------------------------------ */
-
           locationId: row?.location?.id ?? row?.locationId ?? null,
-
           locationName:
             row?.location?.locationName ||
             row?.location?.name ||
             row?.locationName ||
             "",
 
-          /* ------------------------------------------------------------ */
-          /* Item                                                         */
-          /* ------------------------------------------------------------ */
-
           itemId: row?.item?.id ?? row?.itemId ?? null,
-
           itemCode,
-
           itemDescription,
-
-          /* ------------------------------------------------------------ */
-          /* Unit                                                         */
-          /* ------------------------------------------------------------ */
 
           unit:
             row?.unit?.unitName ||
@@ -187,65 +244,20 @@ const OpeningStockEntryList = ({
             row?.unit ||
             "",
 
-          /* ------------------------------------------------------------ */
-          /* Quantity                                                     */
-          /* ------------------------------------------------------------ */
-
           quantity,
-
-          /* ------------------------------------------------------------ */
-          /* Rate                                                         */
-          /* ------------------------------------------------------------ */
-
           rate: row?.rate ?? "",
-
-          /* ------------------------------------------------------------ */
-          /* Amount                                                       */
-          /* ------------------------------------------------------------ */
-
           amount: row?.amount ?? "",
-
-          /* ------------------------------------------------------------ */
-          /* Remarks                                                      */
-          /* ------------------------------------------------------------ */
-
           remarks: row?.remarks || "",
-
-          /* ------------------------------------------------------------ */
-          /* Active                                                       */
-          /* ------------------------------------------------------------ */
-
           active: Boolean(row?.active),
-
-          /* ------------------------------------------------------------ */
-          /* Other                                                        */
-          /* ------------------------------------------------------------ */
-
           orgId: row?.orgId ?? null,
-
           createdBy: row?.createdBy || "",
-
           cancelRemarks: row?.cancelRemarks || "",
         };
-
-        return transformedRow;
       });
-
-      /* ------------------------------------------------------------------ */
-      /* Sort newest first                                                  */
-      /* ------------------------------------------------------------------ */
 
       const sortedList = [...transformedList].sort(
         (a, b) => Number(b?.id || 0) - Number(a?.id || 0),
       );
-
-      console.log("==================================================");
-
-      console.log("FINAL TABLE DATA:", sortedList);
-
-      console.log("FINAL TABLE DATA COUNT:", sortedList.length);
-
-      console.log("==================================================");
 
       setStockData(sortedList);
     } catch (error) {
@@ -261,33 +273,193 @@ const OpeningStockEntryList = ({
     }
   }, [ORG_ID, BRANCH_ID]);
 
-  /* ---------------------------------------------------------------------- */
-  /* Load on Mount / Refresh                                                */
-  /* ---------------------------------------------------------------------- */
-
   useEffect(() => {
     loadStockEntries();
   }, [loadStockEntries, refreshTrigger]);
 
   /* ---------------------------------------------------------------------- */
-  /* Columns                                                               */
+  /* PDF Download                                                           */
+  /* ---------------------------------------------------------------------- */
+
+  const handleDownloadPDF = async (row) => {
+    try {
+      // Fetch the full record; fall back to the list row for anything missing
+      let full = row;
+
+      try {
+        const response = await openingStockEntryAPI.getById(row.id);
+        const record = extractRecord(response);
+
+        if (record) {
+          const nonNull = Object.fromEntries(
+            Object.entries(record).filter(
+              ([, v]) => v !== null && v !== undefined,
+            ),
+          );
+          full = { ...row, ...nonNull };
+        }
+      } catch (error) {
+        console.error("Failed to load entry by id, using list row:", error);
+      }
+
+      /* Header + details array, or a flat record with a single item */
+      const rawDetails = findArray(
+        full,
+        [
+          "openStockEntryDetailsResponseDTO",
+          "openStockEntryDetailsVO",
+          "openStockEntryDetailsDTO",
+          "openingStockEntryDetailsVO",
+          "stockDetails",
+          "stockDetailList",
+          "openStockEntryDetails",
+          "details",
+        ],
+        /detail/i,
+      );
+
+      const sources = rawDetails.length ? rawDetails : [full];
+
+      const items = await Promise.all(
+        sources.map(async (src) => {
+          let item = isObj(src.item)
+            ? src.item
+            : isObj(full.item)
+              ? full.item
+              : null;
+
+          let itemCode = safeStr(
+            pick(
+              getItemCode(item),
+              typeof src.item === "string" ? src.item : "",
+              src.itemCode,
+              full.itemCode,
+            ),
+          );
+
+          let itemDescription = safeStr(
+            pick(
+              getItemDescription(item),
+              src.itemDescription,
+              src.itemDesc,
+              src.description,
+              full.itemDescription,
+            ),
+          );
+
+          let unit = safeStr(
+            pick(
+              getItemUnit(item),
+              getItemUnit(src),
+              typeof full.unit === "string" ? full.unit : getItemUnit(full),
+            ),
+          );
+
+          // Unit / description missing → look the item up in the item master
+          const itemId = pick(item?.id, item?.itemId, src.itemId, full.itemId);
+
+          if ((!unit || !itemDescription) && /^\d+$/.test(String(itemId))) {
+            try {
+              const fetched = await itemAPI.getItemById(itemId);
+
+              if (isObj(fetched)) {
+                itemCode = itemCode || safeStr(getItemCode(fetched));
+                itemDescription =
+                  itemDescription || safeStr(getItemDescription(fetched));
+                unit = unit || safeStr(getItemUnit(fetched));
+              }
+            } catch (error) {
+              console.error("Failed to load item for PDF:", error);
+            }
+          }
+
+          const quantity = safeNum(
+            pick(
+              pickKey(src, QTY_KEYS, /qty|quantity/i),
+              pickKey(full, QTY_KEYS, /qty|quantity/i),
+            ),
+          );
+
+          const rate = safeNum(
+            pick(
+              pickKey(src, RATE_KEYS, /^(.*rate|price)$/i),
+              pickKey(full, RATE_KEYS, /^(.*rate|price)$/i),
+            ),
+          );
+
+          // saved amount if present, otherwise Qty x Rate
+          const amount = safeNum(
+            pick(
+              pickKey(src, AMOUNT_KEYS, /amount/i),
+              pickKey(full, AMOUNT_KEYS, /amount/i),
+              quantity * rate,
+            ),
+          );
+
+          return { itemCode, itemDescription, unit, quantity, rate, amount };
+        }),
+      );
+
+      const active =
+        full.active === true ||
+        full.active === "Yes" ||
+        full.active === "Active";
+
+      const result = generateOpeningStockEntryPDF({
+        company: {
+          name:
+            safeStr(
+              isObj(full.branch) ? full.branch.branchName : full.branchName,
+            ) || "Company Name",
+        },
+        entry: {
+          docId: safeStr(pick(full.docId, full.docNo)),
+          docDate: full.docDate || "",
+          asOnDate: full.asOnDate || "",
+          plantName: safeStr(
+            pick(
+              isObj(full.branch) ? full.branch.branchName : "",
+              full.branchName,
+              full.branchCode,
+            ),
+          ),
+          locationName: safeStr(
+            pick(
+              isObj(full.location) ? full.location.locationName : "",
+              full.locationName,
+            ),
+          ),
+          financialYear: safeStr(
+            pick(full.financialYear, localStorage.getItem("finYear")),
+          ),
+          statusLabel: active ? "Active" : "Inactive",
+        },
+        items,
+        summary: { remarks: safeStr(full.remarks) },
+      });
+
+      if (result && result.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate PDF preview");
+      }
+    } catch (error) {
+      console.error("PDF generation failed:", error);
+      toast.error("Failed to generate PDF: " + error.message);
+    }
+  };
+
+  /* ---------------------------------------------------------------------- */
+  /* Columns                                                                */
   /* ---------------------------------------------------------------------- */
 
   const columns = [
-    /* ------------------------------------------------------------------ */
-    /* ID                                                                  */
-    /* ------------------------------------------------------------------ */
-
     {
       key: "id",
       label: "ID",
       accessor: (row) => row?.id ?? "",
       type: "text",
     },
-
-    /* ------------------------------------------------------------------ */
-    /* Plant                                                               */
-    /* ------------------------------------------------------------------ */
 
     {
       key: "branchName",
@@ -296,20 +468,12 @@ const OpeningStockEntryList = ({
       type: "text",
     },
 
-    /* ------------------------------------------------------------------ */
-    /* As On Date                                                          */
-    /* ------------------------------------------------------------------ */
-
     {
       key: "asOnDate",
       label: "As On Date",
       accessor: (row) => String(row?.asOnDate || "").slice(0, 10),
       type: "text",
     },
-
-    /* ------------------------------------------------------------------ */
-    /* Location                                                            */
-    /* ------------------------------------------------------------------ */
 
     {
       key: "locationName",
@@ -318,24 +482,12 @@ const OpeningStockEntryList = ({
       type: "text",
     },
 
-    /* ------------------------------------------------------------------ */
-    /* Item Code                                                           */
-    /* ------------------------------------------------------------------ */
-
-    /* ------------------------------------------------------------------ */
-    /* Quantity                                                            */
-    /* ------------------------------------------------------------------ */
-
     // {
     //   key: "quantity",
     //   label: "Qty",
     //   accessor: (row) => row?.quantity ?? "",
     //   type: "text",
     // },
-
-    /* ------------------------------------------------------------------ */
-    /* Rate                                                                */
-    /* ------------------------------------------------------------------ */
 
     {
       key: "rate",
@@ -344,10 +496,6 @@ const OpeningStockEntryList = ({
       type: "text",
     },
 
-    /* ------------------------------------------------------------------ */
-    /* Amount                                                              */
-    /* ------------------------------------------------------------------ */
-
     {
       key: "amount",
       label: "Amount",
@@ -355,20 +503,12 @@ const OpeningStockEntryList = ({
       type: "text",
     },
 
-    /* ------------------------------------------------------------------ */
-    /* Remarks                                                             */
-    /* ------------------------------------------------------------------ */
-
     {
       key: "remarks",
       label: "Remarks",
       accessor: (row) => row?.remarks || "",
       type: "text",
     },
-
-    /* ------------------------------------------------------------------ */
-    /* Status                                                              */
-    /* ------------------------------------------------------------------ */
 
     {
       key: "active",
@@ -395,10 +535,6 @@ const OpeningStockEntryList = ({
       },
     },
 
-    /* ------------------------------------------------------------------ */
-    /* Actions                                                             */
-    /* ------------------------------------------------------------------ */
-
     {
       key: "actions",
       label: "Actions",
@@ -407,10 +543,6 @@ const OpeningStockEntryList = ({
       width: "90px",
     },
   ];
-
-  /* ---------------------------------------------------------------------- */
-  /* Search Fields                                                         */
-  /* ---------------------------------------------------------------------- */
 
   const searchFields = [
     "id",
@@ -427,10 +559,6 @@ const OpeningStockEntryList = ({
     "amount",
     "remarks",
   ];
-
-  /* ---------------------------------------------------------------------- */
-  /* Filters                                                               */
-  /* ---------------------------------------------------------------------- */
 
   const filterOptions = [
     {
@@ -461,29 +589,43 @@ const OpeningStockEntryList = ({
   /* ---------------------------------------------------------------------- */
 
   return (
-    <CommonListViewTable
-      title="Opening Stock Entry"
-      data={stockData}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      filterInHeader={true}
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={onEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Opening Stock Entry records found"
-      loadingMessage="Loading Opening Stock Entry..."
-      enableRefresh={true}
-      onRefresh={loadStockEntries}
-      enableExport={true}
-      exportFileName="OpeningStockEntry"
-    />
+    <>
+      <CommonListViewTable
+        title="Opening Stock Entry"
+        data={stockData}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        filterInHeader={true}
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={onEdit}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Opening Stock Entry records found"
+        loadingMessage="Loading Opening Stock Entry..."
+        enableRefresh={true}
+        onRefresh={loadStockEntries}
+        enableExport={true}
+        exportFileName="OpeningStockEntry"
+        onDownload={handleDownloadPDF}
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 

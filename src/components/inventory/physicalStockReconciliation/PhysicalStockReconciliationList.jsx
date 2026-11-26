@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import physicalStockReconciliationAPI from "../../../api/Inventory/physicalStockReconciliationAPI";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
 import { toast } from "../../../utils/toast";
+import generatePhysicalStockReconciliationPDF from "./PhysicalStockReconciliationPDF";
 
 const isObj = (v) => v !== null && typeof v === "object";
 
@@ -11,6 +13,31 @@ const formatAmount = (value) => {
   const n = Number(value);
   return Number.isFinite(n) ? n.toFixed(2) : "0.00";
 };
+
+const safeStr = (v) => {
+  if (v === undefined || v === null) return "";
+  const s = String(v).trim();
+  return s.length === 0 ? "" : s;
+};
+
+const safeNum = (v) => {
+  if (v === undefined || v === null || v === "") return 0;
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
+const pick = (...values) => {
+  for (const v of values) {
+    if (v !== undefined && v !== null && v !== "") return v;
+  }
+  return "";
+};
+
+/* Unit can be an object or a plain text */
+const unitText = (u) =>
+  isObj(u)
+    ? String(pick(u.unitName, u.primaryUnit, u.name, u.unit))
+    : String(u ?? "");
 
 /* The API may return the array directly or inside paramObjectsMap */
 const extractList = (response) => {
@@ -23,6 +50,48 @@ const extractList = (response) => {
     Object.values(map || {}).find((v) => Array.isArray(v));
 
   return Array.isArray(list) ? list : [];
+};
+
+/* The by-id API may return the record, a one-item array, or a paramObjectsMap */
+const extractRecord = (response) => {
+  if (!response) return null;
+
+  if (Array.isArray(response)) {
+    return isObj(response[0]) ? response[0] : null;
+  }
+
+  const map = response?.paramObjectsMap || response?.data?.paramObjectsMap;
+
+  if (map) {
+    let record =
+      map.physicalStockReConcilationVO ??
+      map.physicalStockReconciliationVO ??
+      map.physicalStockReConcilation ??
+      map.physicalStockReconciliation ??
+      Object.values(map).find((v) => isObj(v));
+
+    if (Array.isArray(record)) record = record[0];
+
+    return isObj(record) ? record : null;
+  }
+
+  if (isObj(response?.data) && !Array.isArray(response.data)) {
+    return response.data;
+  }
+
+  return isObj(response) ? response : null;
+};
+
+const findArray = (d, exactKeys, regex) => {
+  for (const key of exactKeys) {
+    if (Array.isArray(d[key]) && d[key].length) return d[key];
+  }
+
+  const found = Object.keys(d).find(
+    (key) => regex.test(key) && Array.isArray(d[key]) && d[key].length,
+  );
+
+  return found ? d[found] : [];
 };
 
 const approvalClasses = {
@@ -41,6 +110,7 @@ const PhysicalStockReconciliationList = ({
 }) => {
   const [reconciliationData, setReconciliationData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = Number(localStorage.getItem("orgId")) || 0;
   const BRANCH_ID = Number(localStorage.getItem("branchId")) || 0;
@@ -130,6 +200,133 @@ const PhysicalStockReconciliationList = ({
   useEffect(() => {
     loadReconciliations();
   }, [loadReconciliations, refreshTrigger]);
+
+  /* ---------------------------------------------------------------------- */
+  /* PDF Download                                                            */
+  /* ---------------------------------------------------------------------- */
+
+  const handleDownloadPDF = async (row) => {
+    try {
+      // Use the full record when the by-id API is available; otherwise the
+      // list row (it already carries the details array)
+      let full = row;
+
+      try {
+        const fetchById =
+          physicalStockReconciliationAPI.getReconciliationById ||
+          physicalStockReconciliationAPI.getPhysicalStockReconciliationById;
+
+        if (typeof fetchById === "function") {
+          const record = extractRecord(await fetchById(row.id));
+
+          if (record) {
+            const nonNull = Object.fromEntries(
+              Object.entries(record).filter(
+                ([, v]) => v !== null && v !== undefined,
+              ),
+            );
+            full = { ...row, ...nonNull };
+          }
+        }
+      } catch (error) {
+        console.error("Failed to load record by id, using list row:", error);
+      }
+
+      const rawDetails = findArray(
+        full,
+        [
+          "physicalStockReConcilationDetailsResponseDTO",
+          "physicalStockReConcilationDetailsDTO",
+          "physicalStockReConcilationDetailsVO",
+          "physicalStockReconciliationDetailsVO",
+          "physicalStockReconciliationDetailsDTO",
+          "details",
+        ],
+        /detail/i,
+      );
+
+      const items = rawDetails.map((d) => {
+        const itemObj = isObj(d.item) ? d.item : null;
+
+        const bookStock = safeNum(pick(d.bookStock, d.bookQty));
+        const actualQty = safeNum(pick(d.actualQty, d.actualStock));
+        const rate = safeNum(d.rate);
+
+        return {
+          itemCode: safeStr(pick(itemObj?.itemCode, d.itemCode, itemObj?.code)),
+          itemDescription: safeStr(
+            pick(itemObj?.itemDescription, d.itemDescription, d.description),
+          ),
+          unit: safeStr(unitText(pick(d.unit, itemObj?.unit, itemObj?.uom))),
+          bookStock,
+          actualQty,
+          // saved values if present, otherwise derived
+          difference: safeNum(pick(d.difference, actualQty - bookStock)),
+          lcRate: safeNum(d.lcRate),
+          rate,
+          reasonCode: safeStr(d.reasonCode),
+          amount: safeNum(pick(d.amount, actualQty * rate)),
+        };
+      });
+
+      const approvalStatus = isObj(full.approvedByPM)
+        ? safeStr(full.approvedByPM.employeeName)
+        : safeStr(full.approvedByPM) || "Pending";
+
+      const result = generatePhysicalStockReconciliationPDF({
+        company: {
+          name:
+            safeStr(isObj(full.branch) ? full.branch.branchName : "") ||
+            "Company Name",
+        },
+        recon: {
+          docId: safeStr(pick(full.docId, full.docNo)),
+          docDate: full.docDate || "",
+          time: safeStr(full.time).slice(0, 5),
+          plantName: safeStr(
+            isObj(full.branch)
+              ? pick(full.branch.branchName, full.branch.branchCode)
+              : full.plantName || full.branch,
+          ),
+          locationTypeName: safeStr(
+            isObj(full.locationType)
+              ? pick(full.locationType.description, full.locationType.code)
+              : full.locationTypeName || full.locationType,
+          ),
+          locationName: safeStr(
+            isObj(full.location)
+              ? full.location.locationName
+              : full.locationName || full.location,
+          ),
+          refNo: safeStr(full.refNo),
+          refDate: full.refDate || "",
+          belongsTo: safeStr(pick(full.belongsTo, full.belongTo)),
+          financialYear: safeStr(
+            pick(full.financialYear, localStorage.getItem("finYear")),
+          ),
+          approvalStatus,
+        },
+        items,
+        summary: {
+          narration: safeStr(full.narration),
+          preparedBy: safeStr(
+            isObj(full.preparedBy)
+              ? pick(full.preparedBy.employeeName, full.preparedBy.employeeCode)
+              : full.preparedByName || "",
+          ),
+        },
+      });
+
+      if (result && result.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate PDF preview");
+      }
+    } catch (error) {
+      console.error("PDF generation failed:", error);
+      toast.error("Failed to generate PDF: " + error.message);
+    }
+  };
 
   /* ---------------------------------------------------------------------- */
   /* Columns                                                                 */
@@ -324,28 +521,42 @@ const PhysicalStockReconciliationList = ({
   ];
 
   return (
-    <CommonListViewTable
-      title="Physical Stock Re-Conciliation"
-      data={reconciliationData}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={onEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Physical Stock Reconciliations found"
-      loadingMessage="Loading Physical Stock Reconciliations..."
-      enableRefresh={true}
-      onRefresh={loadReconciliations}
-      enableExport={true}
-      exportFileName="PhysicalStockReconciliations"
-    />
+    <>
+      <CommonListViewTable
+        title="Physical Stock Re-Conciliation"
+        data={reconciliationData}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={onEdit}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Physical Stock Reconciliations found"
+        loadingMessage="Loading Physical Stock Reconciliations..."
+        enableRefresh={true}
+        onRefresh={loadReconciliations}
+        enableExport={true}
+        exportFileName="PhysicalStockReconciliations"
+        onDownload={handleDownloadPDF}
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 
