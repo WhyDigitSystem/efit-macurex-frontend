@@ -2,82 +2,83 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import subContractingDCAPI from "../../../api/SubContract/subContractingDCAPI";
 import { toast } from "../../../utils/toast";
-import generateSubContractingDcPDF from "../../../utils/generateSubContractingDcPDF";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateSubContractingDcPDF from "./SubContractingDcPDF";
 
 const SubContractingDcList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = localStorage.getItem("orgId");
   const BRANCH_ID = localStorage.getItem("branchId");
 
+  /* -------------------------------------------------------------------------- */
+  /* Download PDF                                                               */
+  /* -------------------------------------------------------------------------- */
   const handleDownloadPDF = (record) => {
     try {
+      const raw = record?.original || record;
+
       const result = generateSubContractingDcPDF({
         company: {
           name:
             JSON.parse(localStorage.getItem("userData") || "{}")?.companyVO
               ?.companyName || "Company Name",
         },
-        dc: record,
-        items:
-          record?.details ||
-          record?.outgoingItems ||
-          record?.outGoingItems ||
-          record?.outgoingItemDetails ||
-          [],
-        summary: record?.summary || {},
+        dc: raw,
+        items: raw?.details || [],
+        summary: {},
       });
 
-      const link = document.createElement("a");
-      link.href = result.blobUrl;
-      link.download = result.fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-
-      setTimeout(() => {
-        URL.revokeObjectURL(result.blobUrl);
-      }, 1000);
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate PDF preview");
+      }
     } catch (error) {
       console.error("Failed to generate Sub Contracting DC PDF:", error);
       toast.error("Failed to generate PDF");
     }
   };
 
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+    setPdfPreview(null);
+  };
+
+  /* -------------------------------------------------------------------------- */
+  /* Load records                                                               */
+  /* -------------------------------------------------------------------------- */
   const loadRecords = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await subContractingDCAPI.getAllDeliveryChallanSubcontractingByOrgIdAndBranch(
-        ORG_ID,
-        BRANCH_ID
-      );
+      const response =
+        await subContractingDCAPI.getAllDeliveryChallanSubcontractingByOrgIdAndBranch(
+          ORG_ID,
+          BRANCH_ID
+        );
+
       console.log("API Response:", response);
 
-      // Extract data from response
       let data = [];
       if (response?.paramObjectsMap?.deliveryChallanSubcontracting) {
         const result = response.paramObjectsMap.deliveryChallanSubcontracting;
-        // Check if it's an array or single object
-        if (Array.isArray(result)) {
-          data = result;
-        } else {
-          data = [result];
-        }
-      } else if (response?.data?.paramObjectsMap?.deliveryChallanSubcontracting) {
-        const result = response.data.paramObjectsMap.deliveryChallanSubcontracting;
-        if (Array.isArray(result)) {
-          data = result;
-        } else {
-          data = [result];
-        }
+        data = Array.isArray(result) ? result : [result];
+      } else if (
+        response?.data?.paramObjectsMap?.deliveryChallanSubcontracting
+      ) {
+        const result =
+          response.data.paramObjectsMap.deliveryChallanSubcontracting;
+        data = Array.isArray(result) ? result : [result];
       } else if (Array.isArray(response)) {
         data = response;
-      } else if (response?.paramObjectsMap?.deliveryChallanSubcontractingList) {
+      } else if (
+        response?.paramObjectsMap?.deliveryChallanSubcontractingList
+      ) {
         data = response.paramObjectsMap.deliveryChallanSubcontractingList;
       }
 
-      // Sort by ID descending (newest first)
       data.sort((a, b) => (b.id || 0) - (a.id || 0));
       setRecords(data);
     } catch (error) {
@@ -93,42 +94,47 @@ const SubContractingDcList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
     loadRecords();
   }, [loadRecords, refreshTrigger]);
 
-  // Map API response fields to display fields
-  const mapRecordForDisplay = (record) => {
-    return {
-      id: record.id,
-      scDcNo: record.docId || record.scDcNo || "-",
-      scDcDate: record.docDate || record.scDcDate || "-",
-      plantName: record.branch?.branchName || record.plantName || "-",
-      belongsTo: record.belongsTo || "-",
-      department: record.department?.departmentName || record.department || "-",
-      vendorId: record.vendor?.customerCode || record.vendorId || "-",
-      vendorName: record.vendor?.customerName || record.vendorName || "-",
-      jobOrderNo: record.jobOrderNo || "-",
-      partyLocation: record.partyLocation?.locationName || record.partyLocation || "-",
-      dcType: record.dcType || "-",
-      approvalByStores: record.approvalByStores || "-",
-      preparedBy: record.preparedBy?.employeeName || record.preparedBy || "-",
-      approvedBy: record.approvedBy?.employeeName || record.approvedBy || "-",
-      active: record.active || "Active",
-      details: record.details || [],
-      // Keep original record for PDF generation
-      original: record,
-    };
-  };
+  /* -------------------------------------------------------------------------- */
+  /* Map record for display                                                     */
+  /* -------------------------------------------------------------------------- */
+  const mapRecordForDisplay = (record) => ({
+    id: record.id,
+    scDcNo: record.docId || record.scDcNo || "-",
+    scDcDate: record.docDate || record.scDcDate || "-",
+    plantName: record.branch?.branchName || record.plantName || "-",
+    belongsTo: record.belongsTo || "-",
+    department: record.department?.departmentName || record.department || "-",
+    vendorId: record.vendor?.customerCode || record.vendorId || "-",
+    vendorName: record.vendor?.customerName || record.vendorName || "-",
+    jobOrderNo: record.jobOrderNo || "-",
+    partyLocation:
+      record.partyLocation?.locationName || record.partyLocation || "-",
+    dcType: record.dcType || "-",
+    approvalByStores: record.approvalByStores || "-",
+    preparedBy: record.preparedBy?.employeeName || record.preparedBy || "-",
+    approvedBy: record.approvedBy?.employeeName || record.approvedBy || "-",
+    active: record.active || "Active",
+    details: record.details || [],
+    original: record,
+  });
 
+  /* -------------------------------------------------------------------------- */
+  /* Columns                                                                    */
+  /* -------------------------------------------------------------------------- */
   const columns = [
     {
       key: "scDcNo",
       label: "SC DC No",
       accessor: "scDcNo",
       type: "text",
+      noWrap: true,
     },
     {
       key: "scDcDate",
       label: "SC DC Date",
       accessor: "scDcDate",
       type: "text",
+      noWrap: true,
     },
     {
       key: "plantName",
@@ -153,6 +159,7 @@ const SubContractingDcList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
       label: "Vendor Id",
       accessor: "vendorId",
       type: "text",
+      noWrap: true,
     },
     {
       key: "vendorName",
@@ -165,6 +172,7 @@ const SubContractingDcList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
       label: "Job Order No",
       accessor: "jobOrderNo",
       type: "text",
+      noWrap: true,
     },
     {
       key: "partyLocation",
@@ -212,11 +220,6 @@ const SubContractingDcList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
           className:
             "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300",
         },
-        "": {
-          label: "Active",
-          className:
-            "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300",
-        },
       },
     },
     {
@@ -228,6 +231,9 @@ const SubContractingDcList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
     },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Search fields                                                              */
+  /* -------------------------------------------------------------------------- */
   const searchFields = [
     "scDcNo",
     "scDcDate",
@@ -244,48 +250,64 @@ const SubContractingDcList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
     "approvedBy",
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Filters — FIXED                                                            */
+  /* -------------------------------------------------------------------------- */
   const filterOptions = [
     { value: "all", label: "All", field: null },
     {
       value: "active",
       label: "Active",
       field: "active",
-      filterValue: "active",
+      filterValue: "Active",
       activeValue: "Active",
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
-      filterValue: "inactive",
-      activeValue: "Active",
+      filterValue: "Inactive",
+      activeValue: "Inactive",
     },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Render                                                                     */
+  /* -------------------------------------------------------------------------- */
   return (
-    <CommonListViewTable
-      title="D.C For Sub Contracting"
-      data={records.map(mapRecordForDisplay)}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={onEdit}
-      onDownload={handleDownloadPDF}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Sub Contracting DCs found"
-      loadingMessage="Loading Sub Contracting DCs..."
-      enableRefresh={true}
-      onRefresh={loadRecords}
-      enableExport={true}
-      exportFileName="SubContractingDCs"
-    />
+    <>
+      <CommonListViewTable
+        title="D.C For Sub Contracting"
+        data={records.map(mapRecordForDisplay)}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={onEdit}
+        onDownload={handleDownloadPDF}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Sub Contracting DCs found"
+        loadingMessage="Loading Sub Contracting DCs..."
+        enableRefresh={true}
+        onRefresh={loadRecords}
+        enableExport={true}
+        exportFileName="SubContractingDCs"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={closePdfPreview}
+        />
+      )}
+    </>
   );
 };
 

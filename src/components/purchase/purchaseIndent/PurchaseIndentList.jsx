@@ -497,7 +497,7 @@ const PurchaseIndentList = ({ onAddNew, onEdit, onBack }) => {
         onBack={onBack}
         onAddNew={onAddNew}
         onEdit={handleEdit}
-        onDownload={handleDownloadPDF}
+        // onDownload={handleDownloadPDF}
         onView={false}
         showSerialNumber={true}
         itemsPerPageOptions={[5, 10, 20, 50, 100]}

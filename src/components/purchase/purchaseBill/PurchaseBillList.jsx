@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
-import { generatePurchaseBillPdf } from "../../../utils/purchaseBillPdfGenerator";
 import PDFPreviewModal from "../../../utils/PDFPreviewModal";
 import purchaseBillAPI from "../../../api/Purchase/purchaseBillAPI";
 import { useToast } from "../../Toast/ToastContext";
+import generatePurchaseBillPdf from "./PurchaseBillPdf";
 
 const LOCAL = "Local";
 const IMPORT = "Import";
@@ -15,7 +15,7 @@ const toNumber = (value, fallback = 0) => {
 
 const deriveType = (row) =>
   Array.isArray(row?.importPurchaseDetails) &&
-  row.importPurchaseDetails.length > 0
+    row.importPurchaseDetails.length > 0
     ? IMPORT
     : LOCAL;
 
@@ -40,8 +40,8 @@ const deriveTotalQty = (row) => {
     return toNumber(
       row?.importPurchaseDetails?.reduce(
         (sum, item) => sum + toNumber(item?.accptQty),
-        0,
-      ),
+        0
+      )
     );
   }
 
@@ -53,8 +53,8 @@ const deriveTaxAmount = (row) => {
     return toNumber(
       row?.importPurchaseTax?.reduce(
         (sum, item) => sum + toNumber(item?.taxAmount),
-        0,
-      ),
+        0
+      )
     );
   }
 
@@ -66,7 +66,7 @@ const deriveTaxAmount = (row) => {
       toNumber(item?.sgstAmount) +
       toNumber(item?.cgstAmount) +
       toNumber(item?.igstAmount),
-    0,
+    0
   );
 };
 
@@ -75,8 +75,8 @@ const deriveTaxPercent = (row) => {
     return toNumber(
       row?.importPurchaseTax?.reduce(
         (sum, item) => sum + toNumber(item?.tax),
-        0,
-      ),
+        0
+      )
     );
   }
 
@@ -85,8 +85,17 @@ const deriveTaxPercent = (row) => {
   return details.reduce((sum, item) => sum + toNumber(item?.taxPercent), 0);
 };
 
-const isActive = (value) =>
-  value !== false && value !== "Inactive" && value !== "false";
+/*
+ * Harden the active check:
+ * - backend sends "Active" / "Inactive" (string)
+ * - but could also send true/false
+ */
+const isActive = (value) => {
+  if (value === false) return false;
+  if (value === "false") return false;
+  if (value === "Inactive") return false;
+  return true;
+};
 
 const COLUMNS = [
   {
@@ -272,6 +281,40 @@ const SEARCH_FIELDS = [
   "purchaseOrderNo",
   "gstNo",
   "eccType",
+  "createdBy",
+  "financialYear",
+];
+
+const FILTER_OPTIONS = [
+  { value: "all", label: "All", field: null },
+  {
+    value: "local",
+    label: "Local",
+    field: "billType",
+    filterValue: LOCAL,
+    activeValue: LOCAL,
+  },
+  {
+    value: "import",
+    label: "Import",
+    field: "billType",
+    filterValue: IMPORT,
+    activeValue: IMPORT,
+  },
+  {
+    value: "active",
+    label: "Active",
+    field: "active",
+    filterValue: true,
+    activeValue: true,
+  },
+  {
+    value: "inactive",
+    label: "Inactive",
+    field: "active",
+    filterValue: false,
+    activeValue: false,
+  },
 ];
 
 const PurchaseBillList = ({ onAddNew, onEdit, onBack }) => {
@@ -284,6 +327,9 @@ const PurchaseBillList = ({ onAddNew, onEdit, onBack }) => {
   const [loading, setLoading] = useState(false);
   const [pdfPreview, setPdfPreview] = useState(null);
 
+  /* -------------------------------------------------------------------------- */
+  /* Rows: memoized transform                                                   */
+  /* -------------------------------------------------------------------------- */
   const rows = useMemo(
     () =>
       allRows.map((row) => ({
@@ -331,13 +377,21 @@ const PurchaseBillList = ({ onAddNew, onEdit, onBack }) => {
 
         createdBy: row?.createdBy || "",
 
+        financialYear: row?.financialYear || "",
+
+        cancelRemarks: row?.cancelRemarks || "",
+
         active: isActive(row.active),
 
+        /* Preserve raw backend object for edit + PDF */
         __raw: row,
       })),
-    [allRows],
+    [allRows]
   );
 
+  /* -------------------------------------------------------------------------- */
+  /* Load bills                                                                 */
+  /* -------------------------------------------------------------------------- */
   const loadBills = useCallback(async () => {
     if (!ORG_ID) {
       setAllRows([]);
@@ -349,7 +403,7 @@ const PurchaseBillList = ({ onAddNew, onEdit, onBack }) => {
     try {
       const response = await purchaseBillAPI.getPurchaseBillByOrgId(
         ORG_ID,
-        BRANCH_ID || undefined,
+        BRANCH_ID || undefined
       );
 
       const data = response?.data ?? response;
@@ -357,14 +411,15 @@ const PurchaseBillList = ({ onAddNew, onEdit, onBack }) => {
       const list = Array.isArray(data)
         ? data
         : data?.paramObjectsMap?.purchaseBillList ||
-          data?.paramObjectsMap?.mapp ||
-          data?.paramObjectsMap?.purchaseBillVO ||
-          [];
+        data?.paramObjectsMap?.mapp ||
+        data?.paramObjectsMap?.purchaseBillVO ||
+        [];
 
       const safeList = Array.isArray(list) ? list : [];
 
       setAllRows([...safeList].sort((a, b) => (b?.id || 0) - (a?.id || 0)));
     } catch (error) {
+      console.error("Failed to load purchase bills:", error);
       setAllRows([]);
       addToast("Failed to load purchase bills", "error");
     } finally {
@@ -376,17 +431,28 @@ const PurchaseBillList = ({ onAddNew, onEdit, onBack }) => {
     loadBills();
   }, [loadBills]);
 
+  /* -------------------------------------------------------------------------- */
+  /* Edit                                                                      */
+  /* -------------------------------------------------------------------------- */
   const handleEdit = (rowSummary) => {
     if (!rowSummary) return;
 
     onEdit?.(rowSummary.__raw || rowSummary);
   };
 
+  /* -------------------------------------------------------------------------- */
+  /* Download PDF                                                              */
+  /* -------------------------------------------------------------------------- */
   const handleDownload = async (rowSummary) => {
     try {
-      const result = await generatePurchaseBillPdf(
-        rowSummary?.__raw || rowSummary,
-      );
+      const raw = rowSummary?.__raw || rowSummary;
+
+      if (!raw) {
+        addToast("Invalid bill data", "error");
+        return;
+      }
+
+      const result = await generatePurchaseBillPdf(raw);
 
       if (result?.blobUrl) {
         setPdfPreview(result);
@@ -394,10 +460,27 @@ const PurchaseBillList = ({ onAddNew, onEdit, onBack }) => {
         addToast("Failed to generate PDF preview", "error");
       }
     } catch (error) {
-      addToast("Failed to generate PDF", "error");
+      console.error("Error generating purchase bill PDF:", error);
+      addToast(
+        `Failed to generate PDF: ${error?.message || "Unknown error"}`,
+        "error"
+      );
     }
   };
 
+  /* -------------------------------------------------------------------------- */
+  /* Close PDF preview                                                         */
+  /* -------------------------------------------------------------------------- */
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) {
+      URL.revokeObjectURL(pdfPreview.blobUrl);
+    }
+    setPdfPreview(null);
+  };
+
+  /* -------------------------------------------------------------------------- */
+  /* Render                                                                    */
+  /* -------------------------------------------------------------------------- */
   return (
     <>
       <CommonListViewTable
@@ -406,6 +489,8 @@ const PurchaseBillList = ({ onAddNew, onEdit, onBack }) => {
         loading={loading}
         columns={COLUMNS}
         searchFields={SEARCH_FIELDS}
+        filterOptions={FILTER_OPTIONS}
+        defaultFilter="all"
         onBack={onBack}
         onAddNew={onAddNew}
         onEdit={handleEdit}
@@ -426,13 +511,7 @@ const PurchaseBillList = ({ onAddNew, onEdit, onBack }) => {
         <PDFPreviewModal
           blobUrl={pdfPreview.blobUrl}
           fileName={pdfPreview.fileName}
-          onClose={() => {
-            if (pdfPreview.blobUrl) {
-              URL.revokeObjectURL(pdfPreview.blobUrl);
-            }
-
-            setPdfPreview(null);
-          }}
+          onClose={closePdfPreview}
         />
       )}
     </>

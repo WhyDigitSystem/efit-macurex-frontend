@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import purchaseOrderAPI from "../../../api/Purchase/purchaseOrderAPI";
 import { useToast } from "../../Toast/ToastContext";
-import { generatePurchaseOrderPdf } from "../../../utils/purchaseOrderPdfGenerator";
 import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generatePurchaseOrderPdf from "./PurchaseOrderPdf";
 
 const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
   const [itemData, setItemData] = useState([]);
@@ -172,6 +172,8 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
 
           branchName: item.branch?.branchName || "",
 
+          branchObj: item.branch || null,
+
           /* ------------------------------------------------------------------ */
           /* Department                                                         */
           /* ------------------------------------------------------------------ */
@@ -185,6 +187,8 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
 
           departmentName: item.department?.departmentName || "",
 
+          departmentObj: item.department || null,
+
           /* ------------------------------------------------------------------ */
           /* Supplier                                                           */
           /* ------------------------------------------------------------------ */
@@ -195,6 +199,8 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
 
           supplierId: item.supplierCode?.id || null,
 
+          supplierObj: item.supplierCode || null,
+
           /* ------------------------------------------------------------------ */
           /* Currency                                                           */
           /* ------------------------------------------------------------------ */
@@ -202,6 +208,14 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
           currency: item.currency?.currencyName || "",
 
           currencyId: item.currency?.id || null,
+
+          currencyObj: item.currency || null,
+
+          /* ------------------------------------------------------------------ */
+          /* LME Rate                                                           */
+          /* ------------------------------------------------------------------ */
+
+          lmeRate: item.lmeRate || null,
 
           /* ------------------------------------------------------------------ */
           /* Financial Year                                                     */
@@ -218,6 +232,8 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
           totalPoValueFc: item.totalPoValueFc ?? 0,
 
           totalAmount: item.totalAmount ?? 0,
+
+          amountInWord: item.amountInWord || "",
 
           /* ------------------------------------------------------------------ */
           /* Status                                                             */
@@ -244,7 +260,11 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
 
           createdBy: item.createdBy || item.preparedBy || "",
 
-          preparedBy: item.preparedBy || "",
+          preparedBy: item.preparedBy || null,
+
+          checkedBy: item.checkedBy || null,
+
+          authorisedBy: item.authorisedBy || null,
 
           /* ------------------------------------------------------------------ */
           /* Remarks                                                            */
@@ -311,6 +331,50 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
           packingType: item.packingType || "",
 
           modeOfDespatch: item.modeOfDespatch || "",
+
+          insurance: item.insurance || "",
+
+          freight: item.freight || "",
+
+          /* ------------------------------------------------------------------ */
+          /* Import specific fields                                             */
+          /* ------------------------------------------------------------------ */
+
+          shipMode: item.shipMode || "",
+
+          exchangeRate: item.exchangeRate ?? 1.0,
+
+          portOfLoading: item.portOfLoading || "",
+
+          incoterm: item.incoterm || "",
+
+          foreCloseNo: item.foreCloseNo || "",
+
+          countryOfOrigin: item.countryOfOrigin || "",
+
+          portOfDischarge: item.portOfDischarge || "",
+
+          totalFobValueFc: item.totalFobValueFc ?? null,
+
+          totalFobValueInr: item.totalFobValueInr ?? null,
+
+          freightFc: item.freightFc ?? 0.0,
+
+          freightInr: item.freightInr ?? null,
+
+          insuranceFc: item.insuranceFc ?? null,
+
+          insuranceInr: item.insuranceInr ?? null,
+
+          otherChargesFc: item.otherChargesFc ?? null,
+
+          otherChargesInr: item.otherChargesInr ?? null,
+
+          bankCharges: item.bankCharges ?? 0.0,
+
+          packingCharges: item.packingCharges ?? 0.0,
+
+          surCharges: item.surCharges ?? 0.0,
         };
       });
 
@@ -357,6 +421,15 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
   };
 
   /* -------------------------------------------------------------------------- */
+  /* View                                                                      */
+  /* -------------------------------------------------------------------------- */
+
+  const handleView = (item) => {
+    console.log("Viewing Purchase Order:", item);
+    // Add view logic if needed
+  };
+
+  /* -------------------------------------------------------------------------- */
   /* Columns                                                                    */
   /* -------------------------------------------------------------------------- */
 
@@ -394,6 +467,13 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
       key: "supplierCode",
       label: "Supplier Code",
       accessor: "supplierCode",
+      type: "text",
+    },
+
+    {
+      key: "supplierName",
+      label: "Supplier Name",
+      accessor: "supplierName",
       type: "text",
     },
 
@@ -460,6 +540,9 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
     "supplierName",
     "createdBy",
     "financialYear",
+    "branchCode",
+    "departmentCode",
+    "docDate",
   ];
 
   /* -------------------------------------------------------------------------- */
@@ -507,6 +590,17 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
   ];
 
   /* -------------------------------------------------------------------------- */
+  /* Close PDF Preview                                                          */
+  /* -------------------------------------------------------------------------- */
+
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) {
+      URL.revokeObjectURL(pdfPreview.blobUrl);
+    }
+    setPdfPreview(null);
+  };
+
+  /* -------------------------------------------------------------------------- */
   /* Render                                                                     */
   /* -------------------------------------------------------------------------- */
 
@@ -540,10 +634,7 @@ const PurchaseOrderList = ({ onAddNew, onEdit, onBack }) => {
         <PDFPreviewModal
           blobUrl={pdfPreview.blobUrl}
           fileName={pdfPreview.fileName}
-          onClose={() => {
-            if (pdfPreview.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
-            setPdfPreview(null);
-          }}
+          onClose={closePdfPreview}
         />
       )}
     </>

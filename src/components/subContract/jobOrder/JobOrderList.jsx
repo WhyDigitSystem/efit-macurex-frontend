@@ -2,14 +2,31 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import jobOrderAPI from "../../../api/SubContract/jobOrderAPI";
 import { useToast } from "../../Toast/ToastContext";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateJobOrderPdf from "./JobOrderPdf";
 
 const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
   const { addToast } = useToast();
 
   const ORG_ID = localStorage.getItem("orgId");
   const BRANCH_ID = localStorage.getItem("branchId");
+
+  const formatDate = (value) => {
+    if (!value) return "-";
+    try {
+      const d = new Date(value);
+      if (isNaN(d.getTime())) return value;
+      const dd = String(d.getDate()).padStart(2, "0");
+      const mm = String(d.getMonth() + 1).padStart(2, "0");
+      const yyyy = d.getFullYear();
+      return `${dd}/${mm}/${yyyy}`;
+    } catch {
+      return value;
+    }
+  };
 
   const loadRecords = useCallback(async () => {
     if (!ORG_ID || !BRANCH_ID) {
@@ -23,7 +40,6 @@ const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
 
       console.log("Job Order API Response:", response);
 
-      // Extract the data from the response structure
       let data = [];
       if (response?.paramObjectsMap?.jobOrder) {
         data = response.paramObjectsMap.jobOrder;
@@ -33,11 +49,10 @@ const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
         data = response.data.paramObjectsMap.jobOrder;
       }
 
-      // Transform data for display
       const transformedData = data.map((item) => ({
         id: item.id,
         jobOrderNo: item.docId || item.jobOrderNo || "",
-        date: item.docDate || item.date || "",
+        date: formatDate(item.docDate || item.date),
         plantId: item.branch?.branchName || item.plantId || "",
         department: item.department?.departmentName || item.department || "",
         vendorId: item.vendor?.customerCode || item.vendorId || "",
@@ -53,17 +68,17 @@ const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
         taxType: item.taxType || "",
         taxPercentage: item.taxPercentage || "",
         paymentTerms: item.paymentTerms || "",
-        deliveryDate: item.deliveryDate || "",
+        deliveryDate: formatDate(item.deliveryDate),
         amount: item.amount || "",
         narration: item.narration || "",
         note: item.note || "",
+        financialYear: item.financialYear || "",
+        createdBy: item.createdBy || "",
         active: item.active === "Active" ? "Active" : "Inactive",
         igstAppl: item.igstAppl || false,
-        // Keep the full object for edit
         _rawData: item,
       }));
 
-      // Sort by ID descending (newest first)
       transformedData.sort((a, b) => (b.id || 0) - (a.id || 0));
       setRecords(transformedData);
     } catch (error) {
@@ -81,9 +96,40 @@ const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
 
   const handleEdit = (record) => {
     if (onEdit) {
-      // Pass the raw data for editing
       onEdit(record._rawData || record);
     }
+  };
+
+  const handleDownload = async (row) => {
+    try {
+      const raw = row?._rawData || row;
+
+      if (!raw) {
+        addToast("Invalid job order data", "error");
+        return;
+      }
+
+      const result = generateJobOrderPdf(raw);
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        addToast("Failed to generate PDF preview", "error");
+      }
+    } catch (error) {
+      console.error("Error generating job order PDF:", error);
+      addToast(
+        `Failed to generate PDF: ${error?.message || "Unknown error"}`,
+        "error"
+      );
+    }
+  };
+
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) {
+      URL.revokeObjectURL(pdfPreview.blobUrl);
+    }
+    setPdfPreview(null);
   };
 
   const columns = [
@@ -92,12 +138,14 @@ const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
       label: "Job Order No",
       accessor: "jobOrderNo",
       type: "text",
+      noWrap: true,
     },
     {
       key: "date",
       label: "Date",
       accessor: "date",
       type: "text",
+      noWrap: true,
     },
     {
       key: "plantId",
@@ -116,6 +164,7 @@ const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
       label: "Vendor Id",
       accessor: "vendorId",
       type: "text",
+      noWrap: true,
     },
     {
       key: "vendorName",
@@ -134,12 +183,20 @@ const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
       label: "Contract No",
       accessor: "contractNo",
       type: "text",
+      noWrap: true,
     },
     {
       key: "gstState",
       label: "GST State",
       accessor: "gstState",
       type: "text",
+    },
+    {
+      key: "amount",
+      label: "Amount",
+      accessor: "amount",
+      type: "text",
+      align: "right",
     },
     {
       key: "active",
@@ -178,6 +235,8 @@ const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
     "jobOrderFor",
     "contractNo",
     "gstState",
+    "serviceName",
+    "financialYear",
   ];
 
   const filterOptions = [
@@ -190,41 +249,59 @@ const JobOrderList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
       value: "active",
       label: "Active",
       field: "active",
-      filterValue: "active",
+      filterValue: "Active",
       activeValue: "Active",
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
-      filterValue: "inactive",
-      activeValue: "Active",
+      filterValue: "Inactive",
+      activeValue: "Inactive",
+    },
+    {
+      value: "machine",
+      label: "Machine",
+      field: "jobOrderFor",
+      filterValue: "MACHINE",
+      activeValue: "MACHINE",
     },
   ];
 
   return (
-    <CommonListViewTable
-      title="Job Order"
-      data={records}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={handleEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Job Orders found"
-      loadingMessage="Loading Job Orders..."
-      enableRefresh={true}
-      onRefresh={loadRecords}
-      enableExport={true}
-      exportFileName="JobOrders"
-    />
+    <>
+      <CommonListViewTable
+        title="Job Order"
+        data={records}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={handleEdit}
+        onDownload={handleDownload}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Job Orders found"
+        loadingMessage="Loading Job Orders..."
+        enableRefresh={true}
+        onRefresh={loadRecords}
+        enableExport={true}
+        exportFileName="JobOrders"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={closePdfPreview}
+        />
+      )}
+    </>
   );
 };
 

@@ -248,7 +248,7 @@ const PoShortCloseListView = ({ onAddNew, onEdit, onBack }) => {
         onBack={onBack}
         onAddNew={onAddNew}
         onEdit={handleEdit}
-        onDownload={handleDownload}
+        // onDownload={handleDownload}
         onView={false}
         showSerialNumber={true}
         itemsPerPageOptions={[5, 10, 20, 50, 100]}

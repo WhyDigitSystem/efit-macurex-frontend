@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import PDFPreviewModal from "../../../utils/PDFPreviewModal";
 import subContractSupplyScheduleAPI from "../../../api/SubContract/subContractSupplyScheduleAPI";
-import { generateSubContractSupplySchedulePDF } from "../../../utils/generateSubContractSupplySchedulePDF";
 import { useToast } from "../../Toast/ToastContext";
+import generateSubContractSupplySchedulePDF from "./SubContractSupplySchedulePDF";
 
 const SubContractSupplyScheduleList = ({
   onAddNew,
@@ -23,64 +23,63 @@ const SubContractSupplyScheduleList = ({
   const ORG_ID = Number(localStorage.getItem("orgId")) || 0;
   const BRANCH_ID = Number(localStorage.getItem("branchId")) || 0;
 
-  // Map API response data to display format
-  const mapRecordForDisplay = (record) => {
-    return {
-      id: record.id,
-      docNo: record.docId || record.docNo || "-",
-      docDate: record.docDate || "-",
-      plantName: record.branch?.branchName || record.plantName || "-",
-      belongsTo: record.belongsTo || "-",
-      schStartDate: record.schStartDate || "-",
-      schEndDate: record.schEndDate || "-",
-      partyId: record.customer?.customerCode || record.partyId || "-",
-      partyName: record.customer?.customerName || record.partyName || "-",
-      contractNo: record.contractNo || "-",
-      contractDate: record.contractDate || "-",
-      jobOrderNo: record.jobOrderNo || "-",
-      preparedBy: record.preparedBy?.employeeName || record.preparedBy || "-",
-      authorizedBy: record.authorisedBy?.employeeName || record.authorizedBy || "-",
-      active: record.active || "Active",
-      remarks: record.remarks || "",
-      itemDetails: record.itemDetails || [],
-      // Keep original record for PDF generation
-      original: record,
-    };
-  };
+  /* -------------------------------------------------------------------------- */
+  /* Map record for display                                                     */
+  /* -------------------------------------------------------------------------- */
+  const mapRecordForDisplay = (record) => ({
+    id: record.id,
+    docNo: record.docId || record.docNo || "-",
+    docDate: record.docDate || "-",
+    plantName: record.branch?.branchName || record.plantName || "-",
+    belongsTo: record.belongsTo || "-",
+    schStartDate: record.schStartDate || "-",
+    schEndDate: record.schEndDate || "-",
+    partyId: record.customer?.customerCode || record.partyId || "-",
+    partyName: record.customer?.customerName || record.partyName || "-",
+    contractNo: record.contractNo || "-",
+    contractDate: record.contractDate || "-",
+    jobOrderNo: record.jobOrderNo || "-",
+    preparedBy: record.preparedBy?.employeeName || record.preparedBy || "-",
+    authorizedBy:
+      record.authorisedBy?.employeeName || record.authorizedBy || "-",
+    active: record.active || "Active",
+    remarks: record.remarks || "",
+    itemDetails: record.itemDetails || [],
+    original: record, // ← full raw record preserved
+  });
 
+  /* -------------------------------------------------------------------------- */
+  /* Load records                                                               */
+  /* -------------------------------------------------------------------------- */
   const loadRecords = useCallback(async () => {
     if (!ORG_ID) return;
+
     try {
       setLoading(true);
-      const response = await subContractSupplyScheduleAPI.getSubContractSupplyScheduleByOrgIdAndBranch(
-        ORG_ID,
-        BRANCH_ID
-      );
+      const response =
+        await subContractSupplyScheduleAPI.getSubContractSupplyScheduleByOrgIdAndBranch(
+          ORG_ID,
+          BRANCH_ID
+        );
+
       console.log("API Response:", response);
 
-      // Extract data from response
       let data = [];
       if (response?.paramObjectsMap?.subContractSupplySchedule) {
         const result = response.paramObjectsMap.subContractSupplySchedule;
-        if (Array.isArray(result)) {
-          data = result;
-        } else {
-          data = [result];
-        }
-      } else if (response?.data?.paramObjectsMap?.subContractSupplySchedule) {
-        const result = response.data.paramObjectsMap.subContractSupplySchedule;
-        if (Array.isArray(result)) {
-          data = result;
-        } else {
-          data = [result];
-        }
+        data = Array.isArray(result) ? result : [result];
+      } else if (
+        response?.data?.paramObjectsMap?.subContractSupplySchedule
+      ) {
+        const result =
+          response.data.paramObjectsMap.subContractSupplySchedule;
+        data = Array.isArray(result) ? result : [result];
       } else if (Array.isArray(response)) {
         data = response;
       } else if (response?.paramObjectsMap?.subContractSupplyScheduleList) {
         data = response.paramObjectsMap.subContractSupplyScheduleList;
       }
 
-      // Sort by ID descending (newest first)
       data.sort((a, b) => (b.id || 0) - (a.id || 0));
       setRecords(data);
     } catch (error) {
@@ -96,97 +95,91 @@ const SubContractSupplyScheduleList = ({
     loadRecords();
   }, [loadRecords, refreshTrigger]);
 
+  /* -------------------------------------------------------------------------- */
+  /* Download PDF — FIXED                                                       */
+  /* -------------------------------------------------------------------------- */
   const handleDownloadPDF = async (row) => {
     try {
-      const fullData = await subContractSupplyScheduleAPI.getSubContractSupplyScheduleById(
-        row.id,
-      );
-      if (!fullData) {
+      let fullData = null;
+
+      try {
+        const res =
+          await subContractSupplyScheduleAPI.getSubContractSupplyScheduleById(
+            row.id
+          );
+
+        console.log("Full schedule by id response:", res);
+
+        /* ---------------------------------------------------------------- */
+        /* Unwrap whichever envelope the byId endpoint returns             */
+        /* ---------------------------------------------------------------- */
+        fullData =
+          res?.paramObjectsMap?.subContractSupplySchedule?.[0] ||
+          res?.paramObjectsMap?.subContractSupplySchedule ||
+          res?.data?.paramObjectsMap?.subContractSupplySchedule?.[0] ||
+          res?.data?.paramObjectsMap?.subContractSupplySchedule ||
+          (Array.isArray(res) ? res[0] : null) ||
+          (res?.docId ? res : null);
+      } catch (fetchErr) {
+        console.warn(
+          "Failed to fetch schedule by id, falling back to row data:",
+          fetchErr
+        );
+      }
+
+      /* ---------------------------------------------------------------- */
+      /* Final fallback chain — always pass a raw record                  */
+      /* ---------------------------------------------------------------- */
+      const source = fullData || row.original || row;
+
+      if (!source || !source.docId) {
+        console.error("No valid schedule source to generate PDF from", {
+          fullData,
+          original: row.original,
+          row,
+        });
         addToast("Sub Contract Supply Schedule data not found", "error");
         return;
       }
+
+      console.log("Generating PDF from source:", source);
+
       const { blobUrl, fileName } =
-        await generateSubContractSupplySchedulePDF(fullData);
+        await generateSubContractSupplySchedulePDF(source);
+
       setPdfPreview({ open: true, blobUrl, fileName });
     } catch (error) {
       console.error("PDF generation error:", error);
-      addToast("Failed to generate PDF", "error");
+      addToast(
+        `Failed to generate PDF: ${error?.message || "Unknown error"}`,
+        "error"
+      );
     }
   };
 
+  const closePdfPreview = () => {
+    if (pdfPreview.blobUrl) {
+      URL.revokeObjectURL(pdfPreview.blobUrl);
+    }
+    setPdfPreview({ open: false, blobUrl: null, fileName: "" });
+  };
+
+  /* -------------------------------------------------------------------------- */
+  /* Columns                                                                    */
+  /* -------------------------------------------------------------------------- */
   const columns = [
-    {
-      key: "docNo",
-      label: "Doc No",
-      accessor: "docNo",
-      type: "text",
-    },
-    {
-      key: "docDate",
-      label: "Doc Date",
-      accessor: "docDate",
-      type: "text",
-    },
-    {
-      key: "plantName",
-      label: "Plant",
-      accessor: "plantName",
-      type: "text",
-    },
-    {
-      key: "belongsTo",
-      label: "Belongs To",
-      accessor: "belongsTo",
-      type: "text",
-    },
-    {
-      key: "schStartDate",
-      label: "Sch. Start Date",
-      accessor: "schStartDate",
-      type: "text",
-    },
-    {
-      key: "schEndDate",
-      label: "Sch. End Date",
-      accessor: "schEndDate",
-      type: "text",
-    },
-    {
-      key: "partyId",
-      label: "Party Id",
-      accessor: "partyId",
-      type: "text",
-    },
-    {
-      key: "partyName",
-      label: "Party Name",
-      accessor: "partyName",
-      type: "text",
-    },
-    {
-      key: "contractNo",
-      label: "Contract No",
-      accessor: "contractNo",
-      type: "text",
-    },
-    {
-      key: "jobOrderNo",
-      label: "Job Order No",
-      accessor: "jobOrderNo",
-      type: "text",
-    },
-    {
-      key: "preparedBy",
-      label: "Prepared By",
-      accessor: "preparedBy",
-      type: "text",
-    },
-    {
-      key: "authorizedBy",
-      label: "Authorized By",
-      accessor: "authorizedBy",
-      type: "text",
-    },
+    { key: "docNo", label: "Doc No", accessor: "docNo", type: "text", noWrap: true },
+    { key: "docDate", label: "Doc Date", accessor: "docDate", type: "text", noWrap: true },
+    { key: "plantName", label: "Plant", accessor: "plantName", type: "text" },
+    { key: "belongsTo", label: "Belongs To", accessor: "belongsTo", type: "text" },
+    { key: "schStartDate", label: "Sch. Start Date", accessor: "schStartDate", type: "text", noWrap: true },
+    { key: "schEndDate", label: "Sch. End Date", accessor: "schEndDate", type: "text", noWrap: true },
+    { key: "partyId", label: "Party Id", accessor: "partyId", type: "text", noWrap: true },
+    { key: "partyName", label: "Party Name", accessor: "partyName", type: "text" },
+    { key: "contractNo", label: "Contract No", accessor: "contractNo", type: "text", noWrap: true },
+    { key: "jobOrderNo", label: "Job Order No", accessor: "jobOrderNo", type: "text", noWrap: true },
+    { key: "preparedBy", label: "Prepared By", accessor: "preparedBy", type: "text" },
+    { key: "authorizedBy", label: "Authorized By", accessor: "authorizedBy", type: "text" },
     {
       key: "active",
       label: "Status",
@@ -203,22 +196,14 @@ const SubContractSupplyScheduleList = ({
           className:
             "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300",
         },
-        "": {
-          label: "Active",
-          className:
-            "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300",
-        },
       },
     },
-    {
-      key: "actions",
-      label: "Actions",
-      type: "actions",
-      align: "center",
-      width: "90px",
-    },
+    { key: "actions", label: "Actions", type: "actions", align: "center", width: "90px" },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Search fields                                                              */
+  /* -------------------------------------------------------------------------- */
   const searchFields = [
     "docNo",
     "docDate",
@@ -234,24 +219,30 @@ const SubContractSupplyScheduleList = ({
     "authorizedBy",
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Filters                                                                    */
+  /* -------------------------------------------------------------------------- */
   const filterOptions = [
     { value: "all", label: "All", field: null },
     {
       value: "active",
       label: "Active",
       field: "active",
-      filterValue: "active",
+      filterValue: "Active",
       activeValue: "Active",
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
-      filterValue: "inactive",
-      activeValue: "Active",
+      filterValue: "Inactive",
+      activeValue: "Inactive",
     },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Render                                                                     */
+  /* -------------------------------------------------------------------------- */
   return (
     <>
       <CommonListViewTable
@@ -277,14 +268,10 @@ const SubContractSupplyScheduleList = ({
         enableExport={true}
         exportFileName="SubContractSupplySchedules"
       />
+
       <PDFPreviewModal
         isOpen={pdfPreview.open}
-        onClose={() => {
-          if (pdfPreview.blobUrl) {
-            URL.revokeObjectURL(pdfPreview.blobUrl);
-          }
-          setPdfPreview({ open: false, blobUrl: null, fileName: "" });
-        }}
+        onClose={closePdfPreview}
         blobUrl={pdfPreview.blobUrl}
         fileName={pdfPreview.fileName}
       />

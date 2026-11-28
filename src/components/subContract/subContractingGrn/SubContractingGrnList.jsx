@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import { subContractingGrnAPI } from "../../../api/Inventory/subContractingGrnAPI";
 import { toast } from "../../../utils/toast";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateSubContractingGrnPDF from "./SubContractingGrnPDF";
 
 // Branch must be the numeric branch id (e.g. 15183000000001), not the code.
 // The form reads "branchId" from localStorage too, so this key is tried first.
@@ -47,6 +49,7 @@ const SubContractingGrnList = ({
 }) => {
   const [grnData, setGrnData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = localStorage.getItem("orgId");
   const BRANCH = getBranchId();
@@ -84,6 +87,43 @@ const SubContractingGrnList = ({
   useEffect(() => {
     loadGrns();
   }, [loadGrns, refreshTrigger]);
+
+  /* ==========================================================================
+     DOWNLOAD PDF
+  ========================================================================== */
+
+  const handleDownload = (row) => {
+    try {
+      const raw = row?.raw || row?.original || row;
+
+      if (!raw || !raw.docId) {
+        toast.error("Invalid sub contracting GRN data");
+        return;
+      }
+
+      const result = generateSubContractingGrnPDF(raw);
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate PDF preview");
+      }
+    } catch (error) {
+      console.error("Error generating Sub Contracting GRN PDF:", error);
+      toast.error(
+        `Failed to generate PDF: ${error?.message || "Unknown error"}`
+      );
+    }
+  };
+
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+    setPdfPreview(null);
+  };
+
+  /* ==========================================================================
+     COLUMNS
+  ========================================================================== */
 
   const columns = [
     { key: "scGrnNo", label: "S.C GRN No.", accessor: "scGrnNo", type: "text" },
@@ -177,28 +217,39 @@ const SubContractingGrnList = ({
   ];
 
   return (
-    <CommonListViewTable
-      title="Sub Contracting GRN"
-      data={grnData}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={onEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Sub Contracting GRNs found"
-      loadingMessage="Loading Sub Contracting GRNs..."
-      enableRefresh={true}
-      onRefresh={loadGrns}
-      enableExport={true}
-      exportFileName="SubContractingGRNs"
-    />
+    <>
+      <CommonListViewTable
+        title="Sub Contracting GRN"
+        data={grnData}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={onEdit}
+        onDownload={handleDownload}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Sub Contracting GRNs found"
+        loadingMessage="Loading Sub Contracting GRNs..."
+        enableRefresh={true}
+        onRefresh={loadGrns}
+        enableExport={true}
+        exportFileName="SubContractingGRNs"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={closePdfPreview}
+        />
+      )}
+    </>
   );
 };
 

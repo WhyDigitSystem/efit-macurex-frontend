@@ -2,40 +2,71 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import engineeringChangeRecordAPI from "../../../api/TDC/engineeringChangeRecordAPI";
 import { useToast } from "../../../components/Toast/ToastContext";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateEcrPDF from "./EcrPDF";
 
 const EcrList = ({ onAddNew, onEdit, onBack, refreshTrigger, loadingEdit }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [orgId, setOrgId] = useState(localStorage.getItem("orgId"));
-  const [branchId, setBranchId] = useState(localStorage.getItem("branchId"));
+  const [pdfPreview, setPdfPreview] = useState(null);
+  const [orgId] = useState(localStorage.getItem("orgId"));
+  const [branchId] = useState(localStorage.getItem("branchId"));
 
+  const { addToast } = useToast();
+
+  /* -------------------------------------------------------------------------- */
+  /* Load records — FIXED to unwrap envelope                                    */
+  /* -------------------------------------------------------------------------- */
   const loadRecords = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await engineeringChangeRecordAPI.getEngineeringChangeRecordByOrgId(
-        orgId,
-        branchId,
-      );
-      const transformedData = (data || []).map((item) => ({
+
+      const response =
+        await engineeringChangeRecordAPI.getEngineeringChangeRecordByOrgId(
+          orgId,
+          branchId
+        );
+
+      console.log("ECR API Response:", response);
+
+      /* Unwrap multiple possible response shapes */
+      let list = [];
+      if (Array.isArray(response)) {
+        list = response;
+      } else if (
+        response?.paramObjectsMap?.engineeringChangeRecordVO
+      ) {
+        list = response.paramObjectsMap.engineeringChangeRecordVO;
+      } else if (
+        response?.data?.paramObjectsMap?.engineeringChangeRecordVO
+      ) {
+        list = response.data.paramObjectsMap.engineeringChangeRecordVO;
+      }
+
+      const safeList = Array.isArray(list) ? list : [];
+
+      const transformedData = safeList.map((item) => ({
         id: item.id,
-        ecrNo: item.docId,
-        ecrDate: item.docDate
-          ? String(item.docDate).slice(0, 10)
-          : item.ecrDate
-            ? String(item.ecrDate).slice(0, 10)
-            : "",
-        plantId: item.branch?.branchName || item.branch?.branchCode || item.plantName || item.branch?.id || "",
-        fromDepartment: item.fromDepartment,
-        customerName: item.customerName || item.customer || "",
-        requestedBy: item.requestedBy?.employeeName || item.requestedBy || "",
+        ecrNo: item.docId || "",
+        ecrDate: item.docDate ? String(item.docDate).slice(0, 10) : "",
+        plantId:
+          item.branch?.branchName ||
+          item.branch?.branchCode ||
+          item.plantName ||
+          "",
+        fromDepartment: item.fromDepartment || "",
+        customerName: item.customerName || "",
+        requestedBy: item.requestedBy?.employeeName || "",
         reasonForChange: item.reasonForChange || "",
-        productDescription: item.productDescription || item.partDescription || "",
+        productDescription:
+          item.productDescription || item.partDescription || "",
         engineeringDrawingChange: item.engineeringDrawingChange || "",
         bomChange: item.bomChange || "",
         customerApproval: item.customerApproval || "",
-        active: item.active,
+        active: item.active || "Active",
         _raw: item,
       }));
+
       transformedData.sort((a, b) => (b.id || 0) - (a.id || 0));
       setRecords(transformedData);
     } catch (error) {
@@ -45,12 +76,48 @@ const EcrList = ({ onAddNew, onEdit, onBack, refreshTrigger, loadingEdit }) => {
     } finally {
       setLoading(false);
     }
-  }, [orgId, branchId]);
+  }, [orgId, branchId, addToast]);
 
   useEffect(() => {
     loadRecords();
   }, [loadRecords, refreshTrigger]);
 
+  /* -------------------------------------------------------------------------- */
+  /* Download PDF                                                               */
+  /* -------------------------------------------------------------------------- */
+  const handleDownload = (row) => {
+    try {
+      const raw = row?._raw || row;
+
+      if (!raw || !raw.docId) {
+        addToast("Invalid ECR data", "error");
+        return;
+      }
+
+      const result = generateEcrPDF(raw);
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        addToast("Failed to generate PDF preview", "error");
+      }
+    } catch (error) {
+      console.error("Error generating ECR PDF:", error);
+      addToast(
+        `Failed to generate PDF: ${error?.message || "Unknown error"}`,
+        "error"
+      );
+    }
+  };
+
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+    setPdfPreview(null);
+  };
+
+  /* -------------------------------------------------------------------------- */
+  /* Columns                                                                    */
+  /* -------------------------------------------------------------------------- */
   const columns = [
     {
       key: "ecrNo",
@@ -64,6 +131,7 @@ const EcrList = ({ onAddNew, onEdit, onBack, refreshTrigger, loadingEdit }) => {
       label: "Date",
       accessor: (row) => row.ecrDate,
       type: "text",
+      noWrap: true,
     },
     {
       key: "plantId",
@@ -122,7 +190,7 @@ const EcrList = ({ onAddNew, onEdit, onBack, refreshTrigger, loadingEdit }) => {
     {
       key: "active",
       label: "Status",
-      accessor: "active",
+      accessor: (row) => row.active,
       type: "status",
       statusVariants: {
         Active: {
@@ -146,6 +214,9 @@ const EcrList = ({ onAddNew, onEdit, onBack, refreshTrigger, loadingEdit }) => {
     },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Search                                                                     */
+  /* -------------------------------------------------------------------------- */
   const searchFields = [
     "ecrNo",
     "ecrDate",
@@ -159,25 +230,31 @@ const EcrList = ({ onAddNew, onEdit, onBack, refreshTrigger, loadingEdit }) => {
     "bomChange",
     "customerApproval",
   ];
-   
+
+  /* -------------------------------------------------------------------------- */
+  /* Filters — FIXED                                                            */
+  /* -------------------------------------------------------------------------- */
   const filterOptions = [
     { value: "all", label: "All", field: null },
     {
       value: "active",
       label: "Active",
       field: "active",
-      filterValue: "active",
+      filterValue: "Active",
       activeValue: "Active",
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
-      filterValue: "inactive",
-      activeValue: "Active",
+      filterValue: "Inactive",
+      activeValue: "Inactive",
     },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Render                                                                     */
+  /* -------------------------------------------------------------------------- */
   return (
     <>
       {loadingEdit && (
@@ -188,6 +265,7 @@ const EcrList = ({ onAddNew, onEdit, onBack, refreshTrigger, loadingEdit }) => {
           </div>
         </div>
       )}
+
       <CommonListViewTable
         title="Engineering Change Record"
         data={records}
@@ -199,6 +277,7 @@ const EcrList = ({ onAddNew, onEdit, onBack, refreshTrigger, loadingEdit }) => {
         onBack={onBack}
         onAddNew={onAddNew}
         onEdit={onEdit}
+        onDownload={handleDownload}
         onView={false}
         showSerialNumber={true}
         itemsPerPageOptions={[5, 10, 20, 50, 100]}
@@ -210,6 +289,14 @@ const EcrList = ({ onAddNew, onEdit, onBack, refreshTrigger, loadingEdit }) => {
         enableExport={true}
         exportFileName="EngineeringChangeRecords"
       />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={closePdfPreview}
+        />
+      )}
     </>
   );
 };

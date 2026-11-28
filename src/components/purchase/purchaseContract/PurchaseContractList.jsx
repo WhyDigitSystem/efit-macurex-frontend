@@ -2,52 +2,30 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import purchaseContractAPI from "../../../api/Purchase/purchaseContractAPI";
 import { toast } from "../../../utils/toast";
-import generatePurchaseContractPDF from "../../../utils/generatePurchaseContractPDF";
 import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generatePurchaseContractPDF from "./PurchaseContractPDF";
 
 /*
  * ============================================================================
  * PURCHASE CONTRACT LIST
  * ============================================================================
  *
- * IMPORTANT:
- *
- * Backend response structure is:
+ * Backend response structure:
  *
  * paramObjectsMap: {
  *   purchaseContractVO: [
  *     {
- *       id: 1000000015,
- *       branch: {
- *         id: 15183000000001,
- *         branchCode: "BLR",
- *         branchName: "BANGALORE"
- *       },
- *       department: {
- *         id: 1000000001,
- *         departmentCode: "PUR",
- *         departmentName: "PURCHASE"
- *       },
- *       supplier: {
- *         id: 1000000001,
- *         customerName: "Vignesh PVT LTD",
- *         customerCode: "SUP1001"
- *       },
- *       gstState: {
- *         id: 15607000000248,
- *         stateCode: "KA",
- *         stateName: "Karnataka"
- *       },
- *       validFrom: "2026-09-09",
- *       validTo: "2026-09-09",
- *       purchaseOrderType: "Local",
- *       ...
+ *       id, branch, docId, docDate, department, supplier, gstState,
+ *       validFrom, validTo, purchaseOrderType, modeOfDespatch,
+ *       paymentTerms, delivery, freightType, packingType,
+ *       insuranceAmount, bank, accounts, swiftCode,
+ *       checkedBy, preparedBy, authorisedBy, freightForwarder,
+ *       notes, termsConditions, orgId, financialYear, active,
+ *       cancelRemarks, createdBy, belongsTo, supplierRefNo, refDate,
+ *       currency, details, taxDetails, attachments, igstAppl
  *     }
  *   ]
  * }
- *
- * The table should therefore use the actual backend field names after
- * normalizing them.
  */
 
 /*
@@ -56,18 +34,12 @@ import PDFPreviewModal from "../../../utils/PDFPreviewModal";
  * ============================================================================
  */
 const getOrgId = () => {
-  /*
-   * First try direct orgId.
-   */
   const directOrgId = localStorage.getItem("orgId");
 
   if (directOrgId) {
     return directOrgId;
   }
 
-  /*
-   * Fallback to userData.
-   */
   const userData = localStorage.getItem("userData");
 
   if (!userData) {
@@ -106,31 +78,12 @@ const getBranchId = () => {
  * ============================================================================
  * SAFE VALUE
  * ============================================================================
- *
- * Converts any backend value into something React can safely display.
- *
- * Examples:
- *
- * { id: 1, branchName: "Bangalore" }
- *       ->
- * "Bangalore"
- *
- * null
- *       ->
- * ""
- *
- * "Local"
- *       ->
- * "Local"
  */
 const getDisplayValue = (value, nameKeys = [], codeKeys = []) => {
   if (value === null || value === undefined) {
     return "";
   }
 
-  /*
-   * Primitive values.
-   */
   if (
     typeof value === "string" ||
     typeof value === "number" ||
@@ -139,13 +92,7 @@ const getDisplayValue = (value, nameKeys = [], codeKeys = []) => {
     return String(value);
   }
 
-  /*
-   * Object values.
-   */
   if (typeof value === "object") {
-    /*
-     * First try name fields.
-     */
     for (const key of nameKeys) {
       if (
         value[key] !== null &&
@@ -156,9 +103,6 @@ const getDisplayValue = (value, nameKeys = [], codeKeys = []) => {
       }
     }
 
-    /*
-     * Then try code fields.
-     */
     for (const key of codeKeys) {
       if (
         value[key] !== null &&
@@ -169,9 +113,6 @@ const getDisplayValue = (value, nameKeys = [], codeKeys = []) => {
       }
     }
 
-    /*
-     * Finally use ID.
-     */
     if (value.id !== null && value.id !== undefined) {
       return String(value.id);
     }
@@ -190,13 +131,6 @@ const formatDate = (value) => {
     return "";
   }
 
-  /*
-   * Backend currently returns:
-   *
-   * 2026-09-09
-   *
-   * We keep it as YYYY-MM-DD because it is safe and predictable.
-   */
   return String(value);
 };
 
@@ -204,78 +138,34 @@ const formatDate = (value) => {
  * ============================================================================
  * NORMALIZE PURCHASE CONTRACT
  * ============================================================================
- *
- * This is the most important part.
- *
- * Backend:
- *
- * branch.branchName
- * department.departmentName
- * supplier.customerName
- * supplier.customerCode
- * purchaseOrderType
- *
- * are converted into flat table fields:
- *
- * plantId
- * department
- * supplierName
- * supplierCode
- * poType
  */
 const normalizeContract = (contract) => {
   if (!contract || typeof contract !== "object") {
     return {};
   }
 
-  /*
-   * Extract nested objects.
-   */
   const branch = contract?.branch || {};
   const department = contract?.department || {};
   const supplier = contract?.supplier || {};
   const gstState = contract?.gstState || {};
+  const currency = contract?.currency || {};
 
-  /*
-   * Extract first item.
-   *
-   * This is useful for PDF/details and also gives us safe access
-   * to item information.
-   */
   const firstDetail =
     Array.isArray(contract?.details) && contract.details.length > 0
       ? contract.details[0]
       : null;
 
-  /*
-   * Return original object + normalized display fields.
-   */
   return {
     ...contract,
 
-    /*
-     * ========================================================================
-     * ID
-     * ========================================================================
-     */
+    /* ---------------------------------------------------------------------- */
+    /* ID                                                                     */
+    /* ---------------------------------------------------------------------- */
     id: contract?.id ?? "",
 
-    /*
-     * ========================================================================
-     * CONTRACT NUMBER
-     * ========================================================================
-     *
-     * Your current backend response does NOT contain a field called
-     * contractNo.
-     *
-     * Therefore use id as a temporary display fallback.
-     *
-     * If your backend later adds:
-     *
-     * contractNo: "PC/2026/0001"
-     *
-     * this automatically uses it.
-     */
+    /* ---------------------------------------------------------------------- */
+    /* CONTRACT NUMBER                                                        */
+    /* ---------------------------------------------------------------------- */
     contractNo:
       contract?.contractNo ||
       contract?.purchaseContractNo ||
@@ -283,167 +173,104 @@ const normalizeContract = (contract) => {
       contract?.docId ||
       String(contract?.id || ""),
 
-    /*
-     * ========================================================================
-     * DATE
-     * ========================================================================
-     *
-     * There is no "date" in your response.
-     *
-     * validFrom is therefore used as the display date.
-     */
+    docId: contract?.docId || "",
+
+    /* ---------------------------------------------------------------------- */
+    /* DATE                                                                   */
+    /* ---------------------------------------------------------------------- */
     date: formatDate(
       contract?.date ||
-        contract?.contractDate ||
-        contract?.documentDate ||
-        contract?.validFrom,
+      contract?.contractDate ||
+      contract?.documentDate ||
+      contract?.docDate ||
+      contract?.validFrom
     ),
 
-    /*
-     * ========================================================================
-     * PLANT / BRANCH
-     * ========================================================================
-     *
-     * Backend:
-     *
-     * branch: {
-     *   branchCode: "BLR",
-     *   branchName: "BANGALORE"
-     * }
-     *
-     * Display:
-     *
-     * BANGALORE (BLR)
-     */
+    docDate: formatDate(contract?.docDate),
+
+    /* ---------------------------------------------------------------------- */
+    /* PLANT / BRANCH                                                         */
+    /* ---------------------------------------------------------------------- */
     plantId: branch?.branchName
       ? branch?.branchCode
         ? `${branch.branchName} (${branch.branchCode})`
         : String(branch.branchName)
       : getDisplayValue(
-          contract?.plantId,
-          ["plantName", "branchName", "name"],
-          ["plantCode", "branchCode", "code"],
-        ),
+        contract?.plantId,
+        ["plantName", "branchName", "name"],
+        ["plantCode", "branchCode", "code"]
+      ),
 
-    /*
-     * Keep original branch ID separately.
-     */
     branchId: branch?.id ?? contract?.branchId ?? "",
+    branchCode: branch?.branchCode || "",
+    branchName: branch?.branchName || "",
+    branchObj: branch,
 
-    /*
-     * ========================================================================
-     * BELONGS TO
-     * ========================================================================
-     */
+    /* ---------------------------------------------------------------------- */
+    /* BELONGS TO                                                             */
+    /* ---------------------------------------------------------------------- */
     belongsTo: getDisplayValue(
       contract?.belongsTo,
       ["name", "value", "description"],
-      ["code", "key"],
+      ["code", "key"]
     ),
 
-    /*
-     * ========================================================================
-     * DEPARTMENT
-     * ========================================================================
-     *
-     * Backend returns:
-     *
-     * department: {
-     *   departmentCode: "PUR",
-     *   departmentName: "PURCHASE"
-     * }
-     */
+    /* ---------------------------------------------------------------------- */
+    /* DEPARTMENT                                                             */
+    /* ---------------------------------------------------------------------- */
     department:
       department?.departmentName ||
       department?.departmentCode ||
       getDisplayValue(
         contract?.department,
         ["departmentName", "name"],
-        ["departmentCode", "code"],
+        ["departmentCode", "code"]
       ),
 
-    /*
-     * Department code separately.
-     */
     departmentCode: department?.departmentCode || "",
+    departmentName: department?.departmentName || "",
+    departmentObj: department,
 
-    /*
-     * ========================================================================
-     * SUPPLIER CODE
-     * ========================================================================
-     *
-     * Backend:
-     *
-     * supplier.customerCode
-     */
+    /* ---------------------------------------------------------------------- */
+    /* SUPPLIER                                                               */
+    /* ---------------------------------------------------------------------- */
     supplierCode:
       supplier?.customerCode ||
       supplier?.supplierCode ||
       supplier?.vendorCode ||
       "",
 
-    /*
-     * ========================================================================
-     * SUPPLIER NAME
-     * ========================================================================
-     *
-     * Backend:
-     *
-     * supplier.customerName
-     */
     supplierName:
       supplier?.customerName ||
       supplier?.supplierName ||
       supplier?.vendorName ||
       "",
 
-    /*
-     * Supplier ID.
-     */
     supplierId: supplier?.id ?? contract?.supplierId ?? "",
+    supplierObj: supplier,
 
-    /*
-     * ========================================================================
-     * GST STATE
-     * ========================================================================
-     */
+    /* ---------------------------------------------------------------------- */
+    /* GST STATE                                                              */
+    /* ---------------------------------------------------------------------- */
     gstState: gstState?.stateName || gstState?.stateCode || "",
+    gstStateCode: gstState?.stateCode || "",
+    gstStateName: gstState?.stateName || "",
+    gstStateObj: gstState,
 
-    /*
-     * ========================================================================
-     * PURCHASE ORDER TYPE
-     * ========================================================================
-     *
-     * Backend field:
-     *
-     * purchaseOrderType
-     *
-     * Frontend table field:
-     *
-     * poType
-     */
+    /* ---------------------------------------------------------------------- */
+    /* PO TYPE                                                                */
+    /* ---------------------------------------------------------------------- */
     poType: contract?.purchaseOrderType || contract?.poType || "",
 
-    /*
-     * ========================================================================
-     * VALID DATES
-     * ========================================================================
-     */
+    /* ---------------------------------------------------------------------- */
+    /* VALID DATES                                                            */
+    /* ---------------------------------------------------------------------- */
     validFrom: formatDate(contract?.validFrom),
-
     validTo: formatDate(contract?.validTo),
 
-    /*
-     * ========================================================================
-     * STATUS
-     * ========================================================================
-     *
-     * Backend:
-     *
-     * active: "Active"
-     *
-     * Keep it as Active / Inactive.
-     */
+    /* ---------------------------------------------------------------------- */
+    /* STATUS                                                                 */
+    /* ---------------------------------------------------------------------- */
     active:
       contract?.active === true
         ? "Active"
@@ -451,40 +278,73 @@ const normalizeContract = (contract) => {
           ? "Inactive"
           : contract?.active || "",
 
-    /*
-     * ========================================================================
-     * IGST
-     * ========================================================================
-     */
+    /* ---------------------------------------------------------------------- */
+    /* IGST                                                                   */
+    /* ---------------------------------------------------------------------- */
     isIgstAppl: contract?.igstAppl ?? contract?.IGSTAppl ?? false,
 
-    /*
-     * ========================================================================
-     * FIRST ITEM
-     * ========================================================================
-     */
+    /* ---------------------------------------------------------------------- */
+    /* FINANCIAL YEAR                                                         */
+    /* ---------------------------------------------------------------------- */
+    financialYear: contract?.financialYear || "",
+
+    /* ---------------------------------------------------------------------- */
+    /* CURRENCY                                                               */
+    /* ---------------------------------------------------------------------- */
+    currency: currency?.currencyName || "",
+    currencyId: currency?.id ?? null,
+    currencyObj: currency,
+
+    /* ---------------------------------------------------------------------- */
+    /* SUPPLIER REFERENCE                                                     */
+    /* ---------------------------------------------------------------------- */
+    supplierRefNo: contract?.supplierRefNo || "",
+    refDate: formatDate(contract?.refDate),
+
+    /* ---------------------------------------------------------------------- */
+    /* TERMS / CHARGES / LOGISTICS                                            */
+    /* ---------------------------------------------------------------------- */
+    modeOfDespatch: contract?.modeOfDespatch || "",
+    paymentTerms: contract?.paymentTerms || "",
+    delivery: contract?.delivery || "",
+    freightType: contract?.freightType || "",
+    packingType: contract?.packingType || "",
+    insuranceAmount: contract?.insuranceAmount ?? 0,
+    bank: contract?.bank || "",
+    accounts: contract?.accounts || "",
+    swiftCode: contract?.swiftCode || "",
+    freightForwarder: contract?.freightForwarder || "",
+    notes: contract?.notes || "",
+    termsConditions: contract?.termsConditions || "",
+
+    /* ---------------------------------------------------------------------- */
+    /* SIGNATORIES                                                            */
+    /* ---------------------------------------------------------------------- */
+    checkedBy: contract?.checkedBy || "",
+    preparedBy: contract?.preparedBy || "",
+    authorisedBy: contract?.authorisedBy || "",
+    createdBy: contract?.createdBy || "",
+
+    /* ---------------------------------------------------------------------- */
+    /* CANCEL REMARKS                                                         */
+    /* ---------------------------------------------------------------------- */
+    cancelRemarks: contract?.cancelRemarks || "",
+
+    /* ---------------------------------------------------------------------- */
+    /* FIRST ITEM (display helpers)                                           */
+    /* ---------------------------------------------------------------------- */
     itemCode:
       firstDetail?.itemCode?.itemCode || firstDetail?.itemCode?.id || "",
-
     itemDescription: firstDetail?.itemCode?.itemDescription || "",
-
     hsnCode: firstDetail?.hsnCode || "",
+    unit:
+      firstDetail?.unit?.unitDescription || firstDetail?.unit?.unitId || "",
 
-    unit: firstDetail?.unit?.unitDescription || firstDetail?.unit?.unitId || "",
-
-    /*
-     * Keep details exactly as returned from backend.
-     */
+    /* ---------------------------------------------------------------------- */
+    /* KEEP RAW BACKEND COLLECTIONS                                           */
+    /* ---------------------------------------------------------------------- */
     details: Array.isArray(contract?.details) ? contract.details : [],
-
-    /*
-     * Keep tax details exactly as returned from backend.
-     */
     taxDetails: Array.isArray(contract?.taxDetails) ? contract.taxDetails : [],
-
-    /*
-     * Keep attachments.
-     */
     attachments: Array.isArray(contract?.attachments)
       ? contract.attachments
       : [],
@@ -514,67 +374,46 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
       const orgId = getOrgId();
 
       console.log(
-        "============================================================",
+        "============================================================"
       );
       console.log("PURCHASE CONTRACT LIST");
       console.log(
-        "============================================================",
+        "============================================================"
       );
       console.log("Branch ID:", branch);
       console.log("Organization ID:", orgId);
 
-      /*
-       * Validate branch.
-       */
       if (!branch) {
         setContractData([]);
         toast.error("Branch ID not found. Please login again.");
         return;
       }
 
-      /*
-       * Validate organization.
-       */
       if (!orgId) {
         setContractData([]);
         toast.error("Organization ID not found. Please login again.");
         return;
       }
 
-      /*
-       * Call backend.
-       */
       const contracts = await purchaseContractAPI.getContractByOrgId(
         branch,
-        orgId,
+        orgId
       );
 
       console.log("Raw Purchase Contract API Result:", contracts);
 
-      /*
-       * Make sure we have an array.
-       */
       const contractList = Array.isArray(contracts) ? [...contracts] : [];
 
       console.log("Purchase Contract Count:", contractList.length);
 
-      /*
-       * Normalize response.
-       */
       const normalizedContracts = contractList.map(normalizeContract);
 
-      /*
-       * Sort newest ID first.
-       */
       normalizedContracts.sort(
-        (a, b) => (Number(b?.id) || 0) - (Number(a?.id) || 0),
+        (a, b) => (Number(b?.id) || 0) - (Number(a?.id) || 0)
       );
 
       console.log("Normalized Purchase Contracts:", normalizedContracts);
 
-      /*
-       * Set data.
-       */
       setContractData(normalizedContracts);
     } catch (error) {
       console.error("Failed to load purchase contracts:", error);
@@ -603,20 +442,13 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
    */
   const handleDownloadPDF = (row) => {
     try {
-      /*
-       * Backend directly provides:
-       *
-       * details
-       * taxDetails
-       * and the main contract fields.
-       */
       const itemSource = Array.isArray(row?.details) ? row.details : [];
 
       const taxSource = Array.isArray(row?.taxDetails) ? row.taxDetails : [];
 
-      /*
-       * Convert item details to PDF format.
-       */
+      /* ---------------------------------------------------------------------- */
+      /* Normalize item details                                                 */
+      /* ---------------------------------------------------------------------- */
       const items = itemSource.map((item) => ({
         itemCode:
           item?.itemCode?.itemCode ||
@@ -634,43 +466,38 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
         taxPercent: item?.taxPercentage || item?.taxPercent || 0,
 
         unit:
-          item?.unit?.unitDescription || item?.unit?.unitId || item?.unit || "",
+          item?.unit?.unitDescription ||
+          item?.unit?.unitId ||
+          item?.unit ||
+          "",
 
         rate: item?.rateInCurrency || item?.rate || 0,
 
         inCurrency: item?.rateInCurrency || item?.inCurrency || 0,
 
         sgstRate: item?.sgstRate || 0,
-
         sgstAmount: item?.sgstAmount || 0,
-
         cgstRate: item?.cgstRate || 0,
-
         cgstAmount: item?.cgstAmount || 0,
-
         igstRate: item?.igstRate || 0,
-
         igstAmount: item?.igstAmount || 0,
 
         validFrom: item?.validFrom || "",
-
         validTo: item?.validTo || "",
       }));
 
-      /*
-       * Convert tax details.
-       */
+      /* ---------------------------------------------------------------------- */
+      /* Normalize tax details                                                  */
+      /* ---------------------------------------------------------------------- */
       const taxDetails = taxSource.map((tax) => ({
         particular: tax?.particulars || tax?.particular || "",
-
         taxPercent: tax?.taxPercent || 0,
-
         amount: tax?.amount || 0,
       }));
 
-      /*
-       * Generate PDF.
-       */
+      /* ---------------------------------------------------------------------- */
+      /* Generate PDF                                                           */
+      /* ---------------------------------------------------------------------- */
       const result = generatePurchaseContractPDF({
         company: {
           name: row?.plantId || "Company Name",
@@ -678,42 +505,23 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
 
         contract: {
           plantId: row?.plantId || "",
-
           belongsTo: row?.belongsTo || "",
-
-          /*
-           * Use backend ID if actual contract number
-           * is not present.
-           */
           contractNo: row?.contractNo || String(row?.id || ""),
-
           department: row?.department || "",
-
           date: row?.date || row?.validFrom || "",
-
           supplierCode: row?.supplierCode || "",
-
           supplierName: row?.supplierName || "",
-
           supplierRefNo: row?.supplierRefNo || "",
-
           refDate: row?.refDate || "",
-
           gstState: row?.gstState || "",
-
           validFrom: row?.validFrom || "",
-
           validTo: row?.validTo || "",
-
           isIgstAppl: row?.isIgstAppl ? "Yes" : "No",
-
           poType: row?.poType || "",
-
           gstnNo: row?.gstnNo || "",
-
           currency: row?.currency || "",
-
           taxDescription: row?.taxDescription || "",
+          financialYear: row?.financialYear || "",
         },
 
         items,
@@ -722,38 +530,27 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
 
         chargesSummary: {
           modeOfDespatch: row?.modeOfDespatch || "",
-
           paymentTerms: row?.paymentTerms || "",
-
           delivery: row?.delivery || "",
-
           freightType: row?.freightType || "",
-
           packingType: row?.packingType || "",
-
           insuranceAmount: row?.insuranceAmount || 0,
-
-          bankAccounts: row?.bank || row?.bankAccounts || "",
-
+          bankAccounts: row?.bank || row?.accounts || "",
           swiftCode: row?.swiftCode || "",
-
           checkedBy: row?.checkedBy || "",
-
           preparedBy: row?.preparedBy || "",
-
           authorisedBy: row?.authorisedBy || "",
-
           freightForwarder: row?.freightForwarder || "",
-
           notes: row?.notes || "",
-
           termsConditions: row?.termsConditions || "",
         },
+
+        /* -------------------------------------------------------------------- */
+        /* ✅ Attachments passed through so the PDF renders them                */
+        /* -------------------------------------------------------------------- */
+        attachments: Array.isArray(row?.attachments) ? row.attachments : [],
       });
 
-      /*
-       * Show PDF preview.
-       */
       if (result?.blobUrl) {
         setPdfPreview(result);
       } else {
@@ -763,17 +560,28 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
       console.error("PDF generation failed:", error);
 
       toast.error(
-        `Failed to generate PDF: ${error?.message || "Unknown error"}`,
+        `Failed to generate PDF: ${error?.message || "Unknown error"}`
       );
     }
   };
 
   /*
    * ==========================================================================
+   * CLOSE PDF PREVIEW
+   * ==========================================================================
+   */
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) {
+      URL.revokeObjectURL(pdfPreview.blobUrl);
+    }
+
+    setPdfPreview(null);
+  };
+
+  /*
+   * ==========================================================================
    * TABLE COLUMNS
    * ==========================================================================
-   *
-   * These now match the normalized data above.
    */
   const columns = [
     {
@@ -782,70 +590,54 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
       accessor: "contractNo",
       type: "text",
     },
-
     {
       key: "date",
       label: "Date",
       accessor: "date",
       type: "text",
     },
-
     {
       key: "plantId",
       label: "Plant",
       accessor: "plantId",
       type: "text",
     },
-
-    // {
-    //   key: "belongsTo",
-    //   label: "Belongs To",
-    //   accessor: "belongsTo",
-    //   type: "text",
-    // },
-
     {
       key: "department",
       label: "Department",
       accessor: "department",
       type: "text",
     },
-
     {
       key: "supplierCode",
       label: "Supplier Code",
       accessor: "supplierCode",
       type: "text",
     },
-
     {
       key: "supplierName",
       label: "Supplier Name",
       accessor: "supplierName",
       type: "text",
     },
-
     {
       key: "poType",
       label: "P.O Type",
       accessor: "poType",
       type: "text",
     },
-
     {
       key: "validFrom",
       label: "Valid From",
       accessor: "validFrom",
       type: "text",
     },
-
     {
       key: "validTo",
       label: "Valid To",
       accessor: "validTo",
       type: "text",
     },
-
     {
       key: "active",
       label: "Status",
@@ -858,7 +650,6 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
           className:
             "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300",
         },
-
         Inactive: {
           label: "Inactive",
           className:
@@ -866,7 +657,6 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
         },
       },
     },
-
     {
       key: "actions",
       label: "Actions",
@@ -893,6 +683,8 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
     "validFrom",
     "validTo",
     "active",
+    "financialYear",
+    "gstState",
   ];
 
   /*
@@ -906,7 +698,6 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
       label: "All",
       field: null,
     },
-
     {
       value: "active",
       label: "Active",
@@ -914,13 +705,26 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
       filterValue: "active",
       activeValue: "Active",
     },
-
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
       filterValue: "inactive",
       activeValue: "Inactive",
+    },
+    {
+      value: "local",
+      label: "Local",
+      field: "poType",
+      filterValue: "Local",
+      activeValue: "Local",
+    },
+    {
+      value: "import",
+      label: "Import",
+      field: "poType",
+      filterValue: "Import",
+      activeValue: "Import",
     },
   ];
 
@@ -959,13 +763,7 @@ const PurchaseContractList = ({ onAddNew, onEdit, refreshTrigger, onBack }) => {
         <PDFPreviewModal
           blobUrl={pdfPreview.blobUrl}
           fileName={pdfPreview.fileName}
-          onClose={() => {
-            if (pdfPreview.blobUrl) {
-              URL.revokeObjectURL(pdfPreview.blobUrl);
-            }
-
-            setPdfPreview(null);
-          }}
+          onClose={closePdfPreview}
         />
       )}
     </>

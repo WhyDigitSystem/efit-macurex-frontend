@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import inspectionRequisitionNoteAPI from "../../../api/TDC/inspectionRequisitionNoteAPI";
 import { toast } from "../../../utils/toast";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateIrnPDF from "./IrnPDF";
 
 const InspectionRequisitionNoteList = ({
   onAddNew,
@@ -11,19 +13,44 @@ const InspectionRequisitionNoteList = ({
 }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = localStorage.getItem("orgId");
   const BRANCH_ID = localStorage.getItem("branchId");
 
+  /* -------------------------------------------------------------------------- */
+  /* Load records — FIXED to unwrap envelope                                    */
+  /* -------------------------------------------------------------------------- */
   const loadRecords = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await inspectionRequisitionNoteAPI.getIrnByOrgId(
+
+      const response = await inspectionRequisitionNoteAPI.getIrnByOrgId(
         ORG_ID,
-        BRANCH_ID,
+        BRANCH_ID
       );
-      data.sort((a, b) => (b.id || 0) - (a.id || 0));
-      setRecords(data);
+
+      console.log("IRN API Response:", response);
+
+      /* Unwrap multiple possible response shapes */
+      let list = [];
+      if (Array.isArray(response)) {
+        list = response;
+      } else if (
+        response?.paramObjectsMap?.inspectionRequisitionNoteList
+      ) {
+        list = response.paramObjectsMap.inspectionRequisitionNoteList;
+      } else if (
+        response?.data?.paramObjectsMap?.inspectionRequisitionNoteList
+      ) {
+        list = response.data.paramObjectsMap.inspectionRequisitionNoteList;
+      }
+
+      const safeList = Array.isArray(list) ? list : [];
+
+      safeList.sort((a, b) => (b.id || 0) - (a.id || 0));
+
+      setRecords(safeList);
     } catch (error) {
       console.error("Failed to load inspection requisition notes:", error);
       setRecords([]);
@@ -37,6 +64,39 @@ const InspectionRequisitionNoteList = ({
     loadRecords();
   }, [loadRecords, refreshTrigger]);
 
+  /* -------------------------------------------------------------------------- */
+  /* Download PDF                                                               */
+  /* -------------------------------------------------------------------------- */
+  const handleDownload = (row) => {
+    try {
+      if (!row) {
+        toast.error("Invalid IRN data");
+        return;
+      }
+
+      const result = generateIrnPDF(row);
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate PDF preview");
+      }
+    } catch (error) {
+      console.error("Error generating IRN PDF:", error);
+      toast.error(
+        `Failed to generate PDF: ${error?.message || "Unknown error"}`
+      );
+    }
+  };
+
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+    setPdfPreview(null);
+  };
+
+  /* -------------------------------------------------------------------------- */
+  /* Columns                                                                    */
+  /* -------------------------------------------------------------------------- */
   const columns = [
     {
       key: "id",
@@ -48,12 +108,11 @@ const InspectionRequisitionNoteList = ({
     {
       key: "date",
       label: "Date",
-      accessor: (row) => row.date,
+      accessor: (row) => row.date || "-",
       type: "text",
+      noWrap: true,
     },
     {
-      // requestedBy is a plain string (e.g. "PURCHASE" / "TDC") coming from
-      // the REQUESTED BY list-values dropdown, not an employee object.
       key: "requestedBy",
       label: "Requested By",
       accessor: (row) => row.requestedBy,
@@ -76,12 +135,14 @@ const InspectionRequisitionNoteList = ({
       label: "Part Number",
       accessor: (row) => row.partNumber,
       type: "text",
+      noWrap: true,
     },
     {
       key: "sampleQuantity",
       label: "Sample Qty",
       accessor: (row) => row.sampleQuantity,
       type: "text",
+      align: "right",
     },
     {
       key: "product",
@@ -104,7 +165,7 @@ const InspectionRequisitionNoteList = ({
     {
       key: "active",
       label: "Status",
-      accessor: "active",
+      accessor: (row) => (row.active ? "Active" : "Inactive"),
       type: "status",
       statusVariants: {
         Active: {
@@ -128,6 +189,9 @@ const InspectionRequisitionNoteList = ({
     },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Search                                                                     */
+  /* -------------------------------------------------------------------------- */
   const searchFields = [
     "id",
     "date",
@@ -141,47 +205,64 @@ const InspectionRequisitionNoteList = ({
     "supplier",
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Filters — FIXED                                                            */
+  /* -------------------------------------------------------------------------- */
   const filterOptions = [
     { value: "all", label: "All", field: null },
     {
       value: "active",
       label: "Active",
       field: "active",
-      filterValue: "active",
+      filterValue: "Active",
       activeValue: "Active",
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
-      filterValue: "inactive",
-      activeValue: "Active",
+      filterValue: "Inactive",
+      activeValue: "Inactive",
     },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Render                                                                     */
+  /* -------------------------------------------------------------------------- */
   return (
-    <CommonListViewTable
-      title="Inspection Requisition Note"
-      data={records}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={onEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Inspection Requisition Notes found"
-      loadingMessage="Loading Inspection Requisition Notes..."
-      enableRefresh={true}
-      onRefresh={loadRecords}
-      enableExport={true}
-      exportFileName="InspectionRequisitionNotes"
-    />
+    <>
+      <CommonListViewTable
+        title="Inspection Requisition Note"
+        data={records}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={onEdit}
+        onDownload={handleDownload}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Inspection Requisition Notes found"
+        loadingMessage="Loading Inspection Requisition Notes..."
+        enableRefresh={true}
+        onRefresh={loadRecords}
+        enableExport={true}
+        exportFileName="InspectionRequisitionNotes"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={closePdfPreview}
+        />
+      )}
+    </>
   );
 };
 

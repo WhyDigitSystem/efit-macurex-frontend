@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import supplierChangeRequestAPI from "../../../api/TDC/supplierChangeRequestAPI";
 import { toast } from "../../../utils/toast";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateScrPDF from "./ScrPDF";
 
 const SupplierChangeRequestList = ({
   onAddNew,
@@ -11,10 +13,14 @@ const SupplierChangeRequestList = ({
 }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = Number(localStorage.getItem("orgId")) || 0;
   const BRANCH_ID = Number(localStorage.getItem("branchId")) || 0;
 
+  /* -------------------------------------------------------------------------- */
+  /* Load records — FIXED to unwrap envelope                                    */
+  /* -------------------------------------------------------------------------- */
   const loadRecords = useCallback(async () => {
     if (!ORG_ID || !BRANCH_ID) {
       setRecords([]);
@@ -24,14 +30,30 @@ const SupplierChangeRequestList = ({
     try {
       setLoading(true);
 
-      const data = await supplierChangeRequestAPI.getByOrgIdAndBranch({
+      const response = await supplierChangeRequestAPI.getByOrgIdAndBranch({
         branch: BRANCH_ID,
         orgId: ORG_ID,
       });
 
-      data.sort((a, b) => (b.id || 0) - (a.id || 0));
+      console.log("SCR API Response:", response);
 
-      setRecords(data);
+      /* Unwrap multiple possible response shapes */
+      let list = [];
+      if (Array.isArray(response)) {
+        list = response;
+      } else if (response?.paramObjectsMap?.supplierChangeRequestVO) {
+        list = response.paramObjectsMap.supplierChangeRequestVO;
+      } else if (
+        response?.data?.paramObjectsMap?.supplierChangeRequestVO
+      ) {
+        list = response.data.paramObjectsMap.supplierChangeRequestVO;
+      }
+
+      const safeList = Array.isArray(list) ? list : [];
+
+      safeList.sort((a, b) => (b.id || 0) - (a.id || 0));
+
+      setRecords(safeList);
     } catch (error) {
       console.error("Failed to load supplier change requests:", error);
       setRecords([]);
@@ -45,10 +67,42 @@ const SupplierChangeRequestList = ({
     loadRecords();
   }, [loadRecords, refreshTrigger]);
 
-  /* ---------------- Accessors ---------------- */
+  /* -------------------------------------------------------------------------- */
+  /* Download PDF                                                               */
+  /* -------------------------------------------------------------------------- */
+  const handleDownload = (row) => {
+    try {
+      if (!row || !row.docId) {
+        toast.error("Invalid SCR data");
+        return;
+      }
 
+      const result = generateScrPDF(row);
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate PDF preview");
+      }
+    } catch (error) {
+      console.error("Error generating SCR PDF:", error);
+      toast.error(
+        `Failed to generate PDF: ${error?.message || "Unknown error"}`
+      );
+    }
+  };
+
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+    setPdfPreview(null);
+  };
+
+  /* ---------------- Accessors ---------------- */
   const getPlantLabel = (row) =>
-    row?.branch?.branchName || row?.branch?.branchCode || row?.branch?.id || "";
+    row?.branch?.branchName ||
+    row?.branch?.branchCode ||
+    row?.branch?.id ||
+    "";
 
   const getVendorLabel = (row) =>
     row?.vendorCode?.customerName ||
@@ -57,11 +111,11 @@ const SupplierChangeRequestList = ({
     "";
 
   const getEmployeeName = (obj) =>
-    (obj && typeof obj === "object" ? obj.employeeName || obj.employeeId : obj) ||
-    "";
+    (obj && typeof obj === "object"
+      ? obj.employeeName || obj.employeeId
+      : obj) || "";
 
   /* ---------------- Columns ---------------- */
-
   const columns = [
     {
       key: "docId",
@@ -75,6 +129,7 @@ const SupplierChangeRequestList = ({
       label: "Date",
       accessor: (row) => row?.docDate || "",
       type: "text",
+      noWrap: true,
     },
     {
       key: "branch",
@@ -93,6 +148,7 @@ const SupplierChangeRequestList = ({
       label: "Part Number",
       accessor: (row) => row?.partNo || "",
       type: "text",
+      noWrap: true,
     },
     {
       key: "partDescription",
@@ -143,7 +199,6 @@ const SupplierChangeRequestList = ({
   ];
 
   /* ---------------- Search / Filter ---------------- */
-
   const searchFields = [
     "docId",
     "docDate",
@@ -162,41 +217,53 @@ const SupplierChangeRequestList = ({
       value: "active",
       label: "Active",
       field: "active",
-      filterValue: "active",
+      filterValue: "Active",
       activeValue: "Active",
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
-      filterValue: "inactive",
-      activeValue: "Active",
+      filterValue: "Inactive",
+      activeValue: "Inactive",
     },
   ];
 
+  /* ---------------- Render ---------------- */
   return (
-    <CommonListViewTable
-      title="Supplier Change Request"
-      data={records}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={onEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Supplier Change Requests found"
-      loadingMessage="Loading Supplier Change Requests..."
-      enableRefresh={true}
-      onRefresh={loadRecords}
-      enableExport={true}
-      exportFileName="SupplierChangeRequests"
-    />
+    <>
+      <CommonListViewTable
+        title="Supplier Change Request"
+        data={records}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={onEdit}
+        onDownload={handleDownload}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Supplier Change Requests found"
+        loadingMessage="Loading Supplier Change Requests..."
+        enableRefresh={true}
+        onRefresh={loadRecords}
+        enableExport={true}
+        exportFileName="SupplierChangeRequests"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={closePdfPreview}
+        />
+      )}
+    </>
   );
 };
 

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import engineeringDeviationRequestAPI from "../../../api/TDC/engineeringDeviationRequestAPI";
 import { toast } from "../../../utils/toast";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateEdrPDF from "./EdrPDF";
 
 const EngineeringDeviationRequestList = ({
   onAddNew,
@@ -11,50 +13,60 @@ const EngineeringDeviationRequestList = ({
 }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = localStorage.getItem("orgId");
   const BRANCH_ID = localStorage.getItem("branchId");
 
+  /* -------------------------------------------------------------------------- */
+  /* Load records                                                               */
+  /* -------------------------------------------------------------------------- */
   const loadRecords = useCallback(async () => {
     if (!ORG_ID) return;
+
     try {
       setLoading(true);
+
       const response = await engineeringDeviationRequestAPI.getEdrByOrgId(
         ORG_ID,
-        BRANCH_ID,
+        BRANCH_ID
       );
+
       console.log("API Response:", response);
 
-      // Extract data from response
+      // Unwrap response
       let data = [];
       if (response?.paramObjectsMap?.engineeringDeviationRequestVO) {
         data = response.paramObjectsMap.engineeringDeviationRequestVO;
       } else if (Array.isArray(response)) {
         data = response;
-      } else if (response?.data?.paramObjectsMap?.engineeringDeviationRequestVO) {
+      } else if (
+        response?.data?.paramObjectsMap?.engineeringDeviationRequestVO
+      ) {
         data = response.data.paramObjectsMap.engineeringDeviationRequestVO;
       }
 
-      // Map the data to match the table columns
-      const mappedData = data.map((item) => ({
+      const safeList = Array.isArray(data) ? data : [];
+
+      // Map to display rows
+      const mappedData = safeList.map((item) => ({
         id: item.id,
         requestNo: item.docId || "",
         date: item.docDate || "",
         to: item.toDepartment?.departmentName || item.toDepartment || "",
-        deviationRequestedBy: item.requestedBy?.employeeName || item.requestedBy || "",
+        deviationRequestedBy:
+          item.requestedBy?.employeeName || item.requestedBy || "",
         customerId: item.customerId || "",
-        customerName: item.customerId || "",
+        customerName: item.customerId || "-", // backend only sends customerId
         productName: item.productName || "",
         partDescription: item.partDescription || "",
         partNoDrawingNo: item.partNo || "",
         quantityReceived: item.quantityReceived || "",
         supplier: item.supplier || "",
         active: item.active ? "Active" : "Inactive",
-        // Store full data for edit
-        _fullData: item,
+        _raw: item,
       }));
 
-      // Sort by ID descending (newest first)
       mappedData.sort((a, b) => (b.id || 0) - (a.id || 0));
       setRecords(mappedData);
     } catch (error) {
@@ -70,6 +82,41 @@ const EngineeringDeviationRequestList = ({
     loadRecords();
   }, [loadRecords, refreshTrigger]);
 
+  /* -------------------------------------------------------------------------- */
+  /* Download PDF                                                               */
+  /* -------------------------------------------------------------------------- */
+  const handleDownload = (row) => {
+    try {
+      const raw = row?._raw || row;
+
+      if (!raw || !raw.docId) {
+        toast.error("Invalid EDR data");
+        return;
+      }
+
+      const result = generateEdrPDF(raw);
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate PDF preview");
+      }
+    } catch (error) {
+      console.error("Error generating EDR PDF:", error);
+      toast.error(
+        `Failed to generate PDF: ${error?.message || "Unknown error"}`
+      );
+    }
+  };
+
+  const closePdfPreview = () => {
+    if (pdfPreview?.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+    setPdfPreview(null);
+  };
+
+  /* -------------------------------------------------------------------------- */
+  /* Columns                                                                    */
+  /* -------------------------------------------------------------------------- */
   const columns = [
     {
       key: "requestNo",
@@ -83,6 +130,7 @@ const EngineeringDeviationRequestList = ({
       label: "Date",
       accessor: "date",
       type: "text",
+      noWrap: true,
     },
     {
       key: "to",
@@ -125,6 +173,7 @@ const EngineeringDeviationRequestList = ({
       label: "Qty Received",
       accessor: "quantityReceived",
       type: "text",
+      align: "right",
     },
     {
       key: "supplier",
@@ -159,6 +208,9 @@ const EngineeringDeviationRequestList = ({
     },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Search                                                                     */
+  /* -------------------------------------------------------------------------- */
   const searchFields = [
     "requestNo",
     "date",
@@ -172,6 +224,9 @@ const EngineeringDeviationRequestList = ({
     "supplier",
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Filters — FIXED                                                            */
+  /* -------------------------------------------------------------------------- */
   const filterOptions = [
     { value: "all", label: "All", field: null },
     {
@@ -186,33 +241,47 @@ const EngineeringDeviationRequestList = ({
       label: "Inactive",
       field: "active",
       filterValue: "Inactive",
-      activeValue: "Active",
+      activeValue: "Inactive",
     },
   ];
 
+  /* -------------------------------------------------------------------------- */
+  /* Render                                                                     */
+  /* -------------------------------------------------------------------------- */
   return (
-    <CommonListViewTable
-      title="Engineering Deviation Request/Note"
-      data={records}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={onEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Engineering Deviation Requests found"
-      loadingMessage="Loading Engineering Deviation Requests..."
-      enableRefresh={true}
-      onRefresh={loadRecords}
-      enableExport={true}
-      exportFileName="EngineeringDeviationRequests"
-    />
+    <>
+      <CommonListViewTable
+        title="Engineering Deviation Request/Note"
+        data={records}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={onEdit}
+        onDownload={handleDownload}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Engineering Deviation Requests found"
+        loadingMessage="Loading Engineering Deviation Requests..."
+        enableRefresh={true}
+        onRefresh={loadRecords}
+        enableExport={true}
+        exportFileName="EngineeringDeviationRequests"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={closePdfPreview}
+        />
+      )}
+    </>
   );
 };
 
