@@ -2,8 +2,58 @@ import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import PDFPreviewModal from "../../../utils/PDFPreviewModal";
 import materialTransferReturnNoteAPI from "../../../api/Production/materialTransferReturnNoteAPI";
-import { generateMaterialTransferReturnNotePDF } from "../../../utils/generateMaterialTransferReturnNotePDF";
 import { useToast } from "../../Toast/ToastContext";
+import generateMTRNPDF from "./MTRNPDF";
+
+/* -------------------------------------------------------------------------- */
+/* PDF helpers                                                                */
+/* -------------------------------------------------------------------------- */
+
+const isObj = (v) => v !== null && typeof v === "object";
+
+const safeStr = (v) => {
+  if (v === undefined || v === null) return "";
+  const s = String(v).trim();
+  return s.length ? s : "";
+};
+
+const safeNum = (v) => {
+  if (v === undefined || v === null || v === "") return 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const pick = (...values) => {
+  for (const v of values) {
+    if (v !== undefined && v !== null && v !== "") return v;
+  }
+  return "";
+};
+
+const labelOf = (value, ...keys) => {
+  if (isObj(value) && !Array.isArray(value)) {
+    return safeStr(pick(...keys.map((k) => value[k])));
+  }
+  return safeStr(value);
+};
+
+/* Detail rows can come back under different keys depending on the backend VO. */
+const pickDetailRows = (note) => {
+  const candidates = [
+    note?.materialTransferReturnNoteDetailsResponseDTO,
+    note?.materialTransferReturnNoteDetailsDTO,
+    note?.materialTransferReturnNoteDetailsVO,
+    note?.materialTransferReturnNoteDetails,
+    note?.itemDetails,
+    note?.details,
+  ];
+
+  return (
+    candidates.find((rows) => Array.isArray(rows) && rows.length) ||
+    candidates.find((rows) => Array.isArray(rows)) ||
+    []
+  );
+};
 
 const MTRNList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
   const [records, setRecords] = useState([]);
@@ -49,8 +99,90 @@ const MTRNList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
         addToast("Material Transfer/Return Note data not found", "error");
         return;
       }
-      const { blobUrl, fileName } =
-        await generateMaterialTransferReturnNotePDF(fullData);
+
+      const note = Array.isArray(fullData) ? fullData[0] : fullData;
+
+      /* Item rows */
+      const items = pickDetailRows(note).map((d) => {
+        const itemObj = isObj(d.item) ? d.item : null;
+        const qty = safeNum(d.qty);
+        const rate = safeNum(d.rate);
+
+        return {
+          itemCode: safeStr(pick(itemObj?.itemCode, d.itemCode)),
+          itemDescription: safeStr(
+            pick(itemObj?.itemDescription, d.itemDescription),
+          ),
+          unit: safeStr(
+            pick(
+              labelOf(d.unit, "unitId", "unitDescription", "unitName"),
+              d.unitDisplay,
+            ),
+          ),
+          availableQty: safeNum(d.availableQty),
+          qty,
+          rate,
+          value: safeNum(pick(d.value, qty * rate)),
+          reason: safeStr(d.reasonForRejectionTransfer),
+          supplierId: safeStr(
+            pick(
+              isObj(d.supplier)
+                ? pick(
+                    d.supplier.supplierCode,
+                    d.supplier.supplierId,
+                    d.supplier.id,
+                  )
+                : d.supplier,
+            ),
+          ),
+          supplierName: safeStr(
+            pick(
+              labelOf(d.supplier, "supplierName", "customerName"),
+              d.supplierName,
+            ),
+          ),
+        };
+      });
+
+      const plantName = labelOf(note.branch, "branchName", "branchCode");
+
+      const { blobUrl, fileName } = generateMTRNPDF({
+        company: { name: plantName || "Material Transfer/Return Note" },
+
+        note: {
+          mtrnNo: safeStr(pick(note.docId, note.mtrnNo)),
+          mtrnDate: pick(note.docDate, note.mtrnDate),
+          type: safeStr(note.type),
+          plantName,
+          belongsTo: labelOf(note.belongsTo, "valuesDescription", "id"),
+          fromLocation: labelOf(
+            note.fromLocation,
+            "locationName",
+            "locationCode",
+          ),
+          toLocation: labelOf(note.toLocation, "locationName", "locationCode"),
+          time: safeStr(note.time),
+          fgItemCode: labelOf(note.fgItem, "itemCode"),
+          fgItemDescription: labelOf(note.fgItem, "itemDescription"),
+          schOrderNo: safeStr(note.schOrderNo),
+          preparedBy: labelOf(
+            note.preparedBy,
+            "employeeName",
+            "employeeId",
+            "name",
+          ),
+        },
+
+        items,
+
+        summary: {
+          approvedByPm: safeStr(note.approvedByPm),
+          approvedByQc: safeStr(note.approvedByQc),
+          approvedByStores: safeStr(note.approvedByStores),
+          narration: safeStr(note.narration),
+        },
+      });
+
       setPdfPreview({ open: true, blobUrl, fileName });
     } catch (error) {
       console.error("PDF generation error:", error);
@@ -61,10 +193,7 @@ const MTRNList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
   /* ---------------- Accessors ---------------- */
 
   const getBranchLabel = (row) =>
-    row?.branch?.branchName ||
-    row?.branch?.branchCode ||
-    row?.branch?.id ||
-    "";
+    row?.branch?.branchName || row?.branch?.branchCode || row?.branch?.id || "";
 
   const getFgItemLabel = (row) =>
     row?.fgItem?.itemCode ||
@@ -135,9 +264,7 @@ const MTRNList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
       key: "active",
       label: "Status",
       accessor: (row) =>
-        row?.active === true ||
-          row?.active === "Active" ||
-          row?.active === "Y"
+        row?.active === true || row?.active === "Active" || row?.active === "Y"
           ? "Active"
           : "Inactive",
       type: "status",
@@ -197,7 +324,7 @@ const MTRNList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
       <PDFPreviewModal
         isOpen={pdfPreview.open}
         onClose={() => {
-          URL.revokeObjectURL(pdfPreview.blobUrl);
+          if (pdfPreview.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
           setPdfPreview({ open: false, blobUrl: null, fileName: "" });
         }}
         blobUrl={pdfPreview.blobUrl}
