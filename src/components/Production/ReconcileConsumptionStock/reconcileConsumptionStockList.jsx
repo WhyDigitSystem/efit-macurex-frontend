@@ -1,7 +1,40 @@
 import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
 import reconcileConsumptionStockAPI from "../../../api/Production/reconcileConsumptionStockAPI";
 import { toast } from "../../../utils/toast";
+import generateReconcileConsumptionStockPDF from "./ReconcileConsumptionStockPDF";
+
+/* -------------------------------------------------------------------------- */
+/* Helpers                                                                    */
+/* -------------------------------------------------------------------------- */
+
+const isObj = (v) => v !== null && typeof v === "object";
+
+const safeStr = (v) => {
+  if (v === undefined || v === null) return "";
+  const s = String(v).trim();
+  return s.length ? s : "";
+};
+
+const safeNum = (v) => {
+  if (v === undefined || v === null || v === "") return 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const pick = (...values) => {
+  for (const v of values) {
+    if (v !== undefined && v !== null && v !== "") return v;
+  }
+  return "";
+};
+
+/* Object-or-plain-value relation to a label. */
+const labelOf = (value, ...keys) => {
+  if (isObj(value)) return safeStr(pick(...keys.map((k) => value[k])));
+  return safeStr(value);
+};
 
 const ReconcileConsumptionStockList = ({
   onAddNew,
@@ -11,6 +44,7 @@ const ReconcileConsumptionStockList = ({
 }) => {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = Number(localStorage.getItem("orgId")) || 0;
   const BRANCH_ID = Number(localStorage.getItem("branchId")) || 0;
@@ -44,6 +78,88 @@ const ReconcileConsumptionStockList = ({
   useEffect(() => {
     loadData();
   }, [loadData, refreshTrigger]);
+
+  /* ---------------- PDF Preview ---------------- */
+
+  const handleDownloadPDF = async (row) => {
+    try {
+      let full = row || {};
+
+      /* Refresh from the by-id API; the list row is the fallback. */
+      try {
+        if (row?.id) {
+          const response = await reconcileConsumptionStockAPI.getById(row.id);
+          const record = Array.isArray(response) ? response[0] : response;
+
+          if (isObj(record)) {
+            const nonNull = Object.fromEntries(
+              Object.entries(record).filter(
+                ([, value]) => value !== null && value !== undefined,
+              ),
+            );
+            full = { ...full, ...nonNull };
+          }
+        }
+      } catch (error) {
+        console.error(
+          "Failed to fetch Reconcile record by ID. Using list data:",
+          error,
+        );
+      }
+
+      /* Item rows */
+      const rawRows = Array.isArray(full.details) ? full.details : [];
+
+      const items = rawRows.map((d) => {
+        const differenceQty = safeNum(d.differenceQty);
+        const rate = safeNum(d.rate);
+        return {
+          itemCode: labelOf(d.item, "itemCode", "code"),
+          itemDescription: labelOf(d.item, "itemDescription", "itemName"),
+          unit: labelOf(d.unit, "unitId", "unitName", "name"),
+          availableQty: safeNum(d.availableQty),
+          consumptionQty: safeNum(d.consumptionQty),
+          postedQty: safeNum(d.postedQty),
+          differenceQty,
+          rate,
+          value:
+            d.value !== undefined && d.value !== null && d.value !== ""
+              ? safeNum(d.value)
+              : differenceQty * rate,
+        };
+      });
+
+      const plantName = labelOf(full.branch, "branchName", "branchCode");
+
+      const result = generateReconcileConsumptionStockPDF({
+        company: { name: plantName || "Reconcile Consumption Stock" },
+
+        record: {
+          docId: safeStr(full.docId),
+          docDate: full.docDate,
+          reconcileDate: full.reconcileDate,
+          plantName,
+          shopFloor: labelOf(full.shopFloor, "locationName", "locationId"),
+          rmLocation: labelOf(full.rmLocation, "locationName", "locationId"),
+          fgItemCode: labelOf(full.fgItem, "itemCode", "id"),
+          fgItemDescription: labelOf(full.fgItem, "itemDescription"),
+        },
+
+        items,
+      });
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate Reconcile PDF");
+      }
+    } catch (error) {
+      console.error("Reconcile PDF generation failed:", error);
+      toast.error(
+        "Failed to generate PDF: " + (error.message || "Unknown error"),
+      );
+    }
+  };
 
   /* ---------------- Accessors ---------------- */
 
@@ -156,28 +272,44 @@ const ReconcileConsumptionStockList = ({
   ];
 
   return (
-    <div className="h-full flex flex-col">
-      <CommonListViewTable
-        title="Reconcile Consumption Stock"
-        data={data}
-        loading={loading}
-        columns={columns}
-        searchFields={searchFields}
-        onBack={onBack}
-        onAddNew={onAddNew}
-        onEdit={onEdit}
-        onView={false}
-        showSerialNumber={true}
-        itemsPerPageOptions={[5, 10, 20, 50, 100]}
-        defaultItemsPerPage={10}
-        emptyMessage="No reconcile records found"
-        loadingMessage="Loading reconcile records..."
-        enableRefresh={true}
-        onRefresh={loadData}
-        enableExport={true}
-        exportFileName="ReconcileConsumptionStock"
-      />
-    </div>
+    <>
+      <div className="h-full flex flex-col">
+        <CommonListViewTable
+          title="Reconcile Consumption Stock"
+          data={data}
+          loading={loading}
+          columns={columns}
+          searchFields={searchFields}
+          onBack={onBack}
+          onAddNew={onAddNew}
+          onEdit={onEdit}
+          onView={false}
+          showSerialNumber={true}
+          itemsPerPageOptions={[5, 10, 20, 50, 100]}
+          defaultItemsPerPage={10}
+          emptyMessage="No reconcile records found"
+          loadingMessage="Loading reconcile records..."
+          enableRefresh={true}
+          onRefresh={loadData}
+          enableExport={true}
+          exportFileName="ReconcileConsumptionStock"
+          onDownload={handleDownloadPDF}
+        />
+      </div>
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) {
+              URL.revokeObjectURL(pdfPreview.blobUrl);
+            }
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 

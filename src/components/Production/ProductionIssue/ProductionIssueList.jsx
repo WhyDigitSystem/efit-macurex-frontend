@@ -1,10 +1,51 @@
 import React, { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
 import productionIssueAPI from "../../../api/Production/productionIssueAPI";
+import { toast } from "../../../utils/toast";
+import generateProductionIssuePDF from "./ProductionIssuePDF";
+
+/* -------------------------------------------------------------------------- */
+/* Helpers                                                                    */
+/* -------------------------------------------------------------------------- */
+
+const isObj = (v) => v !== null && typeof v === "object";
+
+const safeStr = (v) => {
+  if (v === undefined || v === null) return "";
+  const s = String(v).trim();
+  return s.length ? s : "";
+};
+
+const safeNum = (v) => {
+  if (v === undefined || v === null || v === "") return 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const pick = (...values) => {
+  for (const v of values) {
+    if (v !== undefined && v !== null && v !== "") return v;
+  }
+  return "";
+};
+
+const hasValue = (v) => v !== undefined && v !== null && v !== "";
+
+/* Object-or-plain-value relation to a label. */
+const labelOf = (value, ...keys) => {
+  if (isObj(value)) return safeStr(pick(...keys.map((k) => value[k])));
+  return safeStr(value);
+};
+
+/* First candidate that is a NON-EMPTY array. */
+const firstNonEmptyArray = (...candidates) =>
+  candidates.find((c) => Array.isArray(c) && c.length > 0) || [];
 
 const ProductionIssueList = ({ onAddNew, onEdit, onBack }) => {
   const [itemData, setItemData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   /* -------------------------------------------------------------------------- */
   /* Load Production Issues                                                     */
@@ -170,6 +211,137 @@ const ProductionIssueList = ({ onAddNew, onEdit, onBack }) => {
   };
 
   /* -------------------------------------------------------------------------- */
+  /* PDF Preview                                                                */
+  /* -------------------------------------------------------------------------- */
+
+  const handleDownloadPDF = async (row) => {
+    try {
+      let full = row || {};
+
+      /* Refresh from the by-id API (same call the form uses); the list row
+         is the fallback and fills any gaps. */
+      try {
+        if (row?.id) {
+          const response = await productionIssueAPI.getById(row.id);
+          const record = Array.isArray(response) ? response[0] : response;
+
+          if (isObj(record)) {
+            const nonEmpty = Object.fromEntries(
+              Object.entries(record).filter(
+                ([, value]) =>
+                  value !== null && value !== undefined && value !== "",
+              ),
+            );
+            full = { ...full, ...nonEmpty };
+          }
+        }
+      } catch (error) {
+        console.error(
+          "Failed to fetch Production Issue by ID. Using list data:",
+          error,
+        );
+      }
+
+      /* Detail rows */
+      const rawRows = firstNonEmptyArray(
+        full.itemDetails,
+        full.productionIssueDetailsResponseDTO,
+        full.productionIssueDetailsVO,
+        full.productionIssueDetails,
+        full.productionIssueDetailsDTO,
+      );
+
+      const items = rawRows.map((r) => {
+        const issueQty = safeNum(r.issueQty);
+        const rate = safeNum(r.rate);
+        const reqQty = r.intReqQty ?? r.internalRequiredQty;
+
+        return {
+          itemCode: labelOf(r.item, "itemCode", "code") || safeStr(r.itemCode),
+          itemDescription: safeStr(
+            pick(labelOf(r.item, "itemDescription"), r.itemDescription),
+          ),
+          unit: safeStr(
+            pick(
+              labelOf(r.unit, "unitId", "unitName", "name"),
+              r.unitDescription,
+              r.unitLabel,
+            ),
+          ),
+          availableQty: safeNum(r.availableQty),
+          grnNo: safeStr(r.grnNo),
+          grnDate: r.grnDate,
+          internalRequiredQty: safeNum(reqQty),
+          /* Pending = Required - Issued (never below 0), as the form computes */
+          internalPendingQty: hasValue(reqQty)
+            ? Math.max(safeNum(reqQty) - issueQty, 0)
+            : safeNum(r.internalFundedQty),
+          issueQty,
+          itemMinimumQty: safeNum(r.itemMinQty ?? r.itemMinimumQty),
+          rate,
+          amount: hasValue(r.amount) ? safeNum(r.amount) : issueQty * rate,
+        };
+      });
+
+      const plantName =
+        labelOf(full.branch, "branchName", "branchCode") || safeStr(full.plant);
+
+      const result = generateProductionIssuePDF({
+        company: { name: plantName || "Production Issue" },
+
+        issue: {
+          issueNo: safeStr(pick(full.docId, full.issueNo)),
+          date: pick(full.docDate, full.issueDate),
+          indentDate: full.issueDate,
+          plantName,
+          belongsTo: safeStr(full.belongsTo),
+          fgItemCode:
+            labelOf(full.fgItem, "itemCode") || safeStr(full.fgItemCode),
+          fgItemDescription:
+            labelOf(full.fgItem, "itemDescription") ||
+            safeStr(full.fgItemDescription),
+          indentNo: safeStr(full.indentNo),
+          scheduleOrderNo: safeStr(pick(full.schOrderNo, full.scheduleOrderNo)),
+          type: safeStr(pick(full.type, full.issueType)),
+          fromLocation:
+            labelOf(
+              pick(full.fromLocation, full.fromLocationObj),
+              "locationName",
+              "locationCode",
+            ) || safeStr(full.fromLocationName),
+          toLocation:
+            labelOf(
+              pick(full.toLocation, full.toLocationObj),
+              "locationName",
+              "locationCode",
+            ) || safeStr(full.toLocationName),
+          createdBy: safeStr(full.createdBy),
+        },
+
+        items,
+
+        summary: {
+          totalValue: hasValue(full.totalValue)
+            ? safeNum(full.totalValue)
+            : undefined,
+          narration: safeStr(full.narration),
+        },
+      });
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate Production Issue PDF");
+      }
+    } catch (error) {
+      console.error("Production Issue PDF generation failed:", error);
+      toast.error(
+        "Failed to generate PDF: " + (error.message || "Unknown error"),
+      );
+    }
+  };
+
+  /* -------------------------------------------------------------------------- */
   /* Columns                                                                    */
   /* -------------------------------------------------------------------------- */
 
@@ -320,28 +492,44 @@ const ProductionIssueList = ({ onAddNew, onEdit, onBack }) => {
   /* -------------------------------------------------------------------------- */
 
   return (
-    <CommonListViewTable
-      title="Production Issue"
-      data={itemData}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={handleEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Production Issues found"
-      loadingMessage="Loading Production Issues..."
-      enableRefresh={true}
-      onRefresh={handleRefresh}
-      enableExport={true}
-      exportFileName="ProductionIssues"
-    />
+    <>
+      <CommonListViewTable
+        title="Production Issue"
+        data={itemData}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={handleEdit}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Production Issues found"
+        loadingMessage="Loading Production Issues..."
+        enableRefresh={true}
+        onRefresh={handleRefresh}
+        enableExport={true}
+        exportFileName="ProductionIssues"
+        onDownload={handleDownloadPDF}
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) {
+              URL.revokeObjectURL(pdfPreview.blobUrl);
+            }
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 

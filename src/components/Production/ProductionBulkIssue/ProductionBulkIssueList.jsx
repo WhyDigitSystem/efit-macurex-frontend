@@ -1,10 +1,51 @@
 import React, { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
 import productionBulkIssueAPI from "../../../api/Production/productionBulkIssueAPI";
+import { toast } from "../../../utils/toast";
+import generateProductionBulkIssuePDF from "./ProductionBulkIssuePDF";
+
+/* -------------------------------------------------------------------------- */
+/* Helpers                                                                    */
+/* -------------------------------------------------------------------------- */
+
+const isObj = (v) => v !== null && typeof v === "object";
+
+const safeStr = (v) => {
+  if (v === undefined || v === null) return "";
+  const s = String(v).trim();
+  return s.length ? s : "";
+};
+
+const safeNum = (v) => {
+  if (v === undefined || v === null || v === "") return 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const pick = (...values) => {
+  for (const v of values) {
+    if (v !== undefined && v !== null && v !== "") return v;
+  }
+  return "";
+};
+
+const hasValue = (v) => v !== undefined && v !== null && v !== "";
+
+/* Object-or-plain-value relation to a label. */
+const labelOf = (value, ...keys) => {
+  if (isObj(value)) return safeStr(pick(...keys.map((k) => value[k])));
+  return safeStr(value);
+};
+
+/* First candidate that is a NON-EMPTY array. */
+const firstNonEmptyArray = (...candidates) =>
+  candidates.find((c) => Array.isArray(c) && c.length > 0) || [];
 
 const ProductionBulkIssueList = ({ onAddNew, onEdit, onBack }) => {
   const [itemData, setItemData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const loadItems = useCallback(async (orgId, branchId) => {
     setLoading(true);
@@ -154,6 +195,130 @@ const ProductionBulkIssueList = ({ onAddNew, onEdit, onBack }) => {
     onEdit(item);
   };
 
+  /* ---------------- PDF Preview ---------------- */
+
+  const handleDownloadPDF = async (row) => {
+    try {
+      let full = row || {};
+
+      /* Refresh from the by-id API (same call the form uses); the list row
+         is the fallback and fills any gaps. */
+      try {
+        if (row?.id) {
+          const response = await productionBulkIssueAPI.getById(row.id);
+          const record = Array.isArray(response) ? response[0] : response;
+
+          if (isObj(record)) {
+            const nonEmpty = Object.fromEntries(
+              Object.entries(record).filter(
+                ([, value]) =>
+                  value !== null && value !== undefined && value !== "",
+              ),
+            );
+            full = { ...full, ...nonEmpty };
+          }
+        }
+      } catch (error) {
+        console.error(
+          "Failed to fetch Production (Bulk) Issue by ID. Using list data:",
+          error,
+        );
+      }
+
+      /* Detail rows */
+      const rawRows = firstNonEmptyArray(
+        full.details,
+        full.productionBulkIssueDetailsResponseDTO,
+        full.productionBulkIssueDetails,
+        full.productionBulkIssueDetailsDTO,
+        full.itemDetails,
+      );
+
+      const items = rawRows.map((r) => {
+        const availableQty = safeNum(r.availableQty);
+        const indentRequiredQty = safeNum(
+          r.indReqQty ?? r.indentReqQty ?? r.indentRequiredQty,
+        );
+        const pendingRaw =
+          r.indPendQty ?? r.indPendingQty ?? r.indentPendingQty;
+        const issueQty = safeNum(r.issueQty);
+        const rate = safeNum(r.rate);
+
+        return {
+          itemCode: labelOf(r.item, "itemCode", "code") || safeStr(r.itemCode),
+          itemDescription: safeStr(
+            pick(labelOf(r.item, "itemDescription"), r.itemDescription),
+          ),
+          unit: safeStr(
+            pick(
+              labelOf(r.unit, "unitId", "unitName", "name"),
+              r.unitDescription,
+              r.unitLabel,
+              r.unitCode,
+            ),
+          ),
+          availableQty,
+          indentRequiredQty,
+          /* Pending = Available - Req., as the form computes */
+          indentPendingQty: hasValue(pendingRaw)
+            ? safeNum(pendingRaw)
+            : availableQty - indentRequiredQty,
+          issueQty,
+          rate,
+          amount: hasValue(r.amount) ? safeNum(r.amount) : issueQty * rate,
+        };
+      });
+
+      const plantName =
+        labelOf(full.branch, "branchName", "branchCode") || safeStr(full.plant);
+
+      const result = generateProductionBulkIssuePDF({
+        company: { name: plantName || "Production (Bulk) Issue" },
+
+        issue: {
+          issueNo: safeStr(pick(full.docId, full.issueNo)),
+          date: pick(full.docDate, full.date),
+          issueDate: full.issueDate,
+          plantName,
+          belongsTo: safeStr(full.belongsTo),
+          type: safeStr(pick(full.type, full.issueType)),
+          fgItemCode:
+            labelOf(full.fgItem, "itemCode") || safeStr(full.fgItemCode),
+          fgItemDescription:
+            labelOf(full.fgItem, "itemDescription") ||
+            safeStr(full.fgItemDescription),
+          indentNo: safeStr(full.indentNo),
+          purchaseMaterialRef: safeStr(full.purchaseMaterialRef),
+          refNo: safeStr(pick(full.refNo, full.referenceNo)),
+          fromLocation:
+            labelOf(full.fromLocation, "locationName", "locationCode") ||
+            safeStr(full.fromLocationName),
+          toLocation:
+            labelOf(full.toLocation, "locationName", "locationCode") ||
+            safeStr(full.toLocationName),
+        },
+
+        items,
+
+        /* The form's Remarks box is stored as cancelRemarks */
+        summary: {
+          remarks: safeStr(pick(full.cancelRemarks, full.remarks)),
+        },
+      });
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate Production (Bulk) Issue PDF");
+      }
+    } catch (error) {
+      console.error("Production (Bulk) Issue PDF generation failed:", error);
+      toast.error(
+        "Failed to generate PDF: " + (error.message || "Unknown error"),
+      );
+    }
+  };
+
   const columns = [
     {
       key: "issueNo",
@@ -280,28 +445,44 @@ const ProductionBulkIssueList = ({ onAddNew, onEdit, onBack }) => {
   ];
 
   return (
-    <CommonListViewTable
-      title="Production (Bulk) Issue"
-      data={itemData}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={handleEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Production (Bulk) Issues found"
-      loadingMessage="Loading Production (Bulk) Issues..."
-      enableRefresh={true}
-      onRefresh={handleRefresh}
-      enableExport={true}
-      exportFileName="ProductionBulkIssues"
-    />
+    <>
+      <CommonListViewTable
+        title="Production (Bulk) Issue"
+        data={itemData}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={handleEdit}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Production (Bulk) Issues found"
+        loadingMessage="Loading Production (Bulk) Issues..."
+        enableRefresh={true}
+        onRefresh={handleRefresh}
+        enableExport={true}
+        exportFileName="ProductionBulkIssues"
+        onDownload={handleDownloadPDF}
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) {
+              URL.revokeObjectURL(pdfPreview.blobUrl);
+            }
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 
