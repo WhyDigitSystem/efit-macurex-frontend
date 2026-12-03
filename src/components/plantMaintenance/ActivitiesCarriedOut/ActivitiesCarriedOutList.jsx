@@ -3,6 +3,8 @@ import React, { useEffect, useState, useCallback } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import activitiesCarriedOutAPI from "../../../api/plantMaintenance/activitiesCarriedOutAPI";
 import { useToast } from "../../Toast/ToastContext";
+import generateActivitiesCarriedOutPDF from "./ActivitiesCarriedOutPDF";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
 
 // "2026-10-16" -> "16/10/2026"
 const fmtDate = (v) => {
@@ -37,6 +39,8 @@ const toListRow = (r) => {
     active: r.active === "Active" || r.active === true,
     // normalised copy used to open the form without another call
     raw: activitiesCarriedOutAPI.toFormData(r),
+    // keep the original API response for the PDF generator
+    _raw: r,
   };
 };
 
@@ -47,6 +51,7 @@ const ActivitiesCarriedOutList = ({ onAddNew, onEdit, onBack }) => {
 
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const loadData = useCallback(async () => {
     if (!orgId || !branchId) return;
@@ -81,6 +86,117 @@ const ActivitiesCarriedOutList = ({ onAddNew, onEdit, onBack }) => {
       onEdit(fresh || row.raw);
     } catch {
       onEdit(row.raw);
+    }
+  };
+
+  const safeStr = (v) => {
+    if (v === undefined || v === null) return "";
+    const s = String(v).trim();
+    return s.length === 0 ? "" : s;
+  };
+
+  const safeNum = (v) => {
+    if (v === undefined || v === null || v === "") return 0;
+    const n = Number(v);
+    return isNaN(n) ? 0 : n;
+  };
+
+  const handleDownloadPDF = (row) => {
+    try {
+      // Use the original API payload stored in _raw
+      const raw = row._raw || {};
+
+      // Normalise details
+      const details = (raw.activitiesCarriedOutDetailsResponseDTO || []).map(
+        (d) => ({
+          scheduledActivity: safeStr(d.scheduledActivity),
+          item: {
+            itemCode: safeStr(d.item?.itemCode),
+            itemDescription: safeStr(d.item?.itemDescription),
+            unit: safeStr(
+              d.item?.unit?.unitId || d.item?.unit?.unitDescription,
+            ),
+          },
+          fromTime: safeStr(d.fromTime),
+          toTime: safeStr(d.toTime),
+          checkingPoints: safeStr(d.checkingPoints),
+          parameter: safeStr(d.parameter),
+          activitiesCarriedOut: safeStr(d.activitiesCarriedOut),
+          status: safeStr(d.status),
+          date: d.date || "",
+          nextActivity: safeStr(d.nextActivity),
+          frequency: safeStr(d.frequency),
+          nextScheduleDate: d.nextScheduleDate || "",
+          noOfHrs: safeNum(d.noOfHrs),
+        }),
+      );
+
+      // Normalise components
+      const components = (
+        raw.activitiesCarriedOutComponentDetailsResponseDTO || []
+      ).map((c) => ({
+        item: {
+          itemCode: safeStr(c.item?.itemCode),
+          itemDescription: safeStr(c.item?.itemDescription),
+          unit: safeStr(c.item?.unit?.unitId || c.item?.unit?.unitDescription),
+        },
+        reqQty: safeNum(c.reqQty),
+        rate: safeNum(c.rate),
+        amount: safeNum(c.amount),
+        remarks: safeStr(c.remarks),
+      }));
+
+      const result = generateActivitiesCarriedOutPDF({
+        company: {
+          name: raw.branch?.branchName || "Company Name",
+        },
+        activity: {
+          docId: safeStr(raw.docId || row.docId),
+          date: raw.docDate || row.date || "",
+          branchName: safeStr(
+            raw.branch?.branchName || raw.branch?.branchCode || row.plantId,
+          ),
+          department: safeStr(
+            raw.department?.departmentName ||
+            raw.department?.departmentCode ||
+            row.department,
+          ),
+          maintenanceType: safeStr(
+            raw.maintenanceType?.description || row.maintenanceType,
+          ),
+          financialYear: safeStr(raw.financialYear),
+          machineTool: [
+            raw.selectMachineToolInst?.applicableFor,
+            raw.machineToolInstNo,
+          ]
+            .filter(Boolean)
+            .join(" - "),
+          machineToolInstNo: safeStr(raw.machineToolInstNo),
+          pmCheckListNo: safeStr(raw.pmCheckListNo?.pmCheckListNo),
+          fromLocation: safeStr(
+            raw.fromLocation?.locationName || raw.fromLocation,
+          ),
+          checkedBy: safeStr(raw.checkedBy?.employeeName),
+          createdBy: safeStr(raw.createdBy),
+          status: row.status,
+          active:
+            raw.active === "Active" || raw.active === true
+              ? "Active"
+              : "Inactive",
+          cancelRemarks: safeStr(raw.cancelRemarks),
+        },
+        details,
+        components,
+      });
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        addToast("Failed to generate PDF preview", "error");
+      }
+    } catch (error) {
+      console.error("PDF generation failed:", error);
+      addToast("Failed to generate PDF: " + error.message, "error");
     }
   };
 
@@ -225,28 +341,42 @@ const ActivitiesCarriedOutList = ({ onAddNew, onEdit, onBack }) => {
   ];
 
   return (
-    <CommonListViewTable
-      title="Activities Carried Out"
-      data={data}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={handleEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Activities Carried Out records found"
-      loadingMessage="Loading Activities Carried Out records..."
-      enableRefresh={true}
-      onRefresh={loadData}
-      enableExport={true}
-      exportFileName="Activities_Carried_Out"
-    />
+    <>
+      <CommonListViewTable
+        title="Activities Carried Out"
+        data={data}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={handleEdit}
+        onDownload={handleDownloadPDF}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Activities Carried Out records found"
+        loadingMessage="Loading Activities Carried Out records..."
+        enableRefresh={true}
+        onRefresh={loadData}
+        enableExport={true}
+        exportFileName="Activities_Carried_Out"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 

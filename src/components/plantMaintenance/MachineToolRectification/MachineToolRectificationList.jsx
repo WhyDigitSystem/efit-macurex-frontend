@@ -1,11 +1,12 @@
+// MachineToolRectificationList.jsx
 import { useCallback, useEffect, useState } from "react";
 
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import { toast } from "../../../utils/toast";
 
 import machineToolRectificationAPI from "../../../api/machineToolRectificationAPI";
-import generateMachineToolRectificationPDF from "../../../utils/generateMachineToolRectificationPDF";
 import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateMachineToolRectificationPDF from "./generateMachineToolRectificationPDF";
 
 const MachineToolRectificationList = ({
   onAddNew,
@@ -15,40 +16,27 @@ const MachineToolRectificationList = ({
 }) => {
   const [rectificationData, setRectificationData] = useState([]);
   const [loading, setLoading] = useState(false);
-
   const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = Number(localStorage.getItem("orgId"));
   const BRANCH_ID = Number(localStorage.getItem("branchId"));
-
-  /* ================================================================ */
-  /* LOAD DATA                                                         */
-  /* getMachineToolRectificationByOrgId requires BOTH branch and orgId  */
-  /* (same requirement confirmed on Internal Indent) - branch is read   */
-  /* from localStorage the same way orgId is.                          */
-  /* ================================================================ */
 
   const loadRectifications = useCallback(async () => {
     if (!ORG_ID || !BRANCH_ID) return;
 
     try {
       setLoading(true);
-
       const response = await machineToolRectificationAPI.getByOrgId(
         BRANCH_ID,
         ORG_ID,
       );
-
       const sortedData = (response || []).sort(
         (a, b) => (b?.id || 0) - (a?.id || 0),
       );
-
       setRectificationData(sortedData);
     } catch (error) {
       console.error("Failed to load machine/tool rectifications:", error);
-
       setRectificationData([]);
-
       toast.error("Failed to fetch machine/tool rectifications");
     } finally {
       setLoading(false);
@@ -59,26 +47,20 @@ const MachineToolRectificationList = ({
     loadRectifications();
   }, [loadRectifications, refreshTrigger]);
 
-  /* ================================================================ */
-  /* DOWNLOAD / PREVIEW PDF                                           */
-  /* Response rows are flat (branch/department/attendBy/etc. as        */
-  /* nested objects) - NOT wrapped under a "header" key.                */
-  /* ================================================================ */
-
   const handleDownloadPDF = (row) => {
     try {
       const result = generateMachineToolRectificationPDF({
         company: {
           name: row?.companyName || row?.organizationName || "Company Name",
         },
-
         rectification: {
           id: row?.id,
-
+          docId: row?.docId,         // Added from payload
+          date: row?.docDate,        // Added from payload
           header: {
             plant: row?.branch?.branchName || "",
             department: row?.department?.departmentName || "",
-            date: row?.commonDate?.createdon || "",
+            date: row?.docDate || "",
             breakdownNo: row?.breakdownNo || "",
             breakdownDate: row?.breakdownDate || "",
             attendBy: row?.attendBy?.employeeName || "",
@@ -98,7 +80,6 @@ const MachineToolRectificationList = ({
             remarks: row?.remarks || "",
             approvedBy: row?.approvedBy?.employeeName || "",
           },
-
           active: row?.active === "Active" || row?.active === true,
         },
       });
@@ -110,18 +91,11 @@ const MachineToolRectificationList = ({
       }
     } catch (error) {
       console.error("Machine/Tool Rectification PDF generation failed:", error);
-
       toast.error(
         "Failed to generate PDF: " + (error?.message || "Unknown error"),
       );
     }
   };
-
-  /* ================================================================ */
-  /* COLUMNS                                                           */
-  /* No doc-number field exists in the confirmed API response, so the  */
-  /* Breakdown No. is used as the row identifier instead.               */
-  /* ================================================================ */
 
   const columns = [
     {
@@ -130,48 +104,41 @@ const MachineToolRectificationList = ({
       accessor: "breakdownNo",
       type: "text",
     },
-
     {
       key: "breakdownDate",
       label: "Breakdown Date",
       accessor: "breakdownDate",
       type: "date",
     },
-
     {
       key: "plant",
       label: "Plant ID",
       accessor: (row) => row.branch?.branchName,
       type: "text",
     },
-
     {
       key: "department",
       label: "Department",
       accessor: (row) => row.department?.departmentName,
       type: "text",
     },
-
     {
       key: "machineToolNo",
       label: "Machine No. / Tool No.",
       accessor: "machineToolNo",
       type: "text",
     },
-
     {
       key: "maintenanceType",
       label: "Maintenance Type",
       accessor: "maintenanceType",
       type: "badge",
     },
-
     {
       key: "active",
       label: "Status",
       accessor: "active",
       type: "status",
-
       statusVariants: {
         true: {
           label: "Active",
@@ -195,7 +162,6 @@ const MachineToolRectificationList = ({
         },
       },
     },
-
     {
       key: "actions",
       label: "Actions",
@@ -205,10 +171,6 @@ const MachineToolRectificationList = ({
     },
   ];
 
-  /* ================================================================ */
-  /* SEARCH                                                            */
-  /* ================================================================ */
-
   const searchFields = [
     "breakdownNo",
     "machineToolNo",
@@ -216,10 +178,6 @@ const MachineToolRectificationList = ({
     "branch.branchName",
     "maintenanceType",
   ];
-
-  /* ================================================================ */
-  /* FILTERS                                                           */
-  /* ================================================================ */
 
   const filterOptions = [
     { value: "all", label: "All", field: null },
@@ -238,10 +196,6 @@ const MachineToolRectificationList = ({
       activeValue: false,
     },
   ];
-
-  /* ================================================================ */
-  /* RENDER                                                            */
-  /* ================================================================ */
 
   return (
     <>

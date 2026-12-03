@@ -2,10 +2,15 @@
 import React, { useEffect, useState, useCallback } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import machineToolBreakdownAPI from "../../../api/machineToolBreakdownAPI";
+import generateMachineToolBreakdownPDF from "./MachineToolBreakdownPDF";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import { useToast } from "../../Toast/ToastContext";
 
 const MachineToolBreakdownList = ({ onAddNew, onEdit, onBack }) => {
+  const { addToast } = useToast();
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const orgId = localStorage.getItem("orgId");
   const branchId = localStorage.getItem("branchId");
@@ -53,6 +58,78 @@ const MachineToolBreakdownList = ({ onAddNew, onEdit, onBack }) => {
 
   const handleEdit = (row) => {
     onEdit(row.raw || row);
+  };
+
+  const safeStr = (v) => {
+    if (v === undefined || v === null) return "";
+    const s = String(v).trim();
+    return s.length === 0 ? "" : s;
+  };
+
+  const handleDownloadPDF = (row) => {
+    try {
+      const raw = row.raw || {};
+
+      const attachments = (raw.machineToolBreakdownAttchmentResponseDTO || []).map(
+        (a) => ({
+          name: safeStr(a.name),
+          fileName: safeStr(a.fileName),
+          filePath: safeStr(a.filePath),
+          contentType: safeStr(a.contentType),
+        }),
+      );
+
+      const result = generateMachineToolBreakdownPDF({
+        company: {
+          name: raw.branch?.branchName || "Company Name",
+        },
+        breakdown: {
+          docId: safeStr(raw.docId || row.breakdownNo),
+          reportedDate: raw.reportedDate || row.date || "",
+          branchName: safeStr(
+            raw.branch?.branchName || raw.branch?.branchCode || row.plantId,
+          ),
+          department: safeStr(
+            raw.department?.departmentName ||
+            raw.department?.departmentCode ||
+            row.department,
+          ),
+          financialYear: safeStr(raw.financialYear),
+          active: raw.active === true || raw.active === "Active" ? "Active" : "Inactive",
+          machineTool:
+            safeStr(raw.selectMachineToolInst?.applicableFor) ||
+            safeStr(raw.selectMachineToolInst?.apllicableFor) ||
+            row.machineTool,
+          machineToolIdInst: safeStr(raw.machineToolIdInst),
+          machineName: safeStr(raw.machineName),
+          location: safeStr(raw.location),
+          pmCheckListNo: safeStr(raw.pmCheckListNo?.pmCheckListNo),
+          operatorName: safeStr(raw.operatorName?.employeeName),
+          breakdownTime: safeStr(raw.breakdownTime),
+          reportedTime: safeStr(raw.reportedTime),
+          estimatedTime: safeStr(raw.estimatedTime),
+          maintenanceType: safeStr(
+            raw.maintenanceType?.description || row.maintenanceType,
+          ),
+          natureOfBreakdown: safeStr(raw.natureOfBreakdown?.description),
+          breakdownType: safeStr(
+            raw.breakdownType?.description || row.breakdownType,
+          ),
+          natureOfProblem: safeStr(raw.natureOfProblem),
+          remarks: safeStr(raw.remarks),
+          attachments,
+        },
+      });
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        addToast("Failed to generate PDF preview", "error");
+      }
+    } catch (error) {
+      console.error("PDF generation failed:", error);
+      addToast("Failed to generate PDF: " + error.message, "error");
+    }
   };
 
   const columns = [
@@ -159,28 +236,42 @@ const MachineToolBreakdownList = ({ onAddNew, onEdit, onBack }) => {
   ];
 
   return (
-    <CommonListViewTable
-      title="Machine/Tool Breakdown"
-      data={data}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={handleEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Machine/Tool Breakdown records found"
-      loadingMessage="Loading Machine/Tool Breakdown records..."
-      enableRefresh={true}
-      onRefresh={loadData}
-      enableExport={true}
-      exportFileName="Machine_Tool_Breakdown"
-    />
+    <>
+      <CommonListViewTable
+        title="Machine/Tool Breakdown"
+        data={data}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={handleEdit}
+        onDownload={handleDownloadPDF}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Machine/Tool Breakdown records found"
+        loadingMessage="Loading Machine/Tool Breakdown records..."
+        enableRefresh={true}
+        onRefresh={loadData}
+        enableExport={true}
+        exportFileName="Machine_Tool_Breakdown"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 

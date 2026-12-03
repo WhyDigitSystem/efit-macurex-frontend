@@ -1,7 +1,10 @@
+// BreakdownAuthorizationList.jsx
 import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import machineToolBreakdownAPI from "../../../api/plantMaintenance/machineToolBreakdownAPI";
 import { useToast } from "../../Toast/ToastContext";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateBreakdownAuthorizationPDF from "./BreakdownAuthorizationPDF";
 
 const BreakdownAuthorizationList = ({
   onAddNew,
@@ -11,6 +14,7 @@ const BreakdownAuthorizationList = ({
 }) => {
   const [authData, setAuthData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const { addToast } = useToast();
 
@@ -26,7 +30,6 @@ const BreakdownAuthorizationList = ({
 
     try {
       setLoading(true);
-
       const list =
         await machineToolBreakdownAPI.getAuthorizationForBreakdownByOrgId(
           BRANCH_ID,
@@ -36,7 +39,6 @@ const BreakdownAuthorizationList = ({
       const sorted = (list || []).sort(
         (a, b) => Number(b.id || 0) - Number(a.id || 0)
       );
-
       setAuthData(sorted);
     } catch (error) {
       console.error("Failed to load breakdown authorizations:", error);
@@ -50,6 +52,58 @@ const BreakdownAuthorizationList = ({
   useEffect(() => {
     loadBreakdownAuthorizations();
   }, [loadBreakdownAuthorizations, refreshTrigger]);
+
+  const safeStr = (v) => {
+    if (v === undefined || v === null) return "";
+    const s = String(v).trim();
+    return s.length === 0 ? "" : s;
+  };
+
+  const handleDownloadPDF = (row) => {
+    try {
+      const raw = row || {};
+
+      const result = generateBreakdownAuthorizationPDF({
+        company: {
+          name: raw.branch?.branchName || "Company Name",
+        },
+        authorization: {
+          id: raw.id,
+          docId: safeStr(raw.docId),
+          header: {
+            docId: safeStr(raw.docId),
+            docDate: raw.docDate || "",
+            plant: safeStr(raw.branch?.branchName || raw.branch?.branchCode),
+            department: safeStr(
+              raw.department?.departmentName || raw.department?.departmentCode
+            ),
+            financialYear: safeStr(raw.financialYear),
+            active: raw.active === "Active" || raw.active === true ? "Active" : "Inactive",
+            breakdownNo: safeStr(raw.breakdownNo),
+            breakdownDate: raw.breakdownDate || "",
+            machineNo: safeStr(raw.machineNo),
+            rectificationNo: safeStr(raw.rectificationNo),
+            rectificationDate: raw.rectificationDate || "",
+            rectifiedTime: safeStr(raw.rectifiedTime),
+            working: safeStr(raw.working),
+            authorizedBy: safeStr(raw.authorizedBy?.employeeName),
+            reasonIfNo: safeStr(raw.reasonIfNo),
+            problem: safeStr(raw.problem),
+            solution: safeStr(raw.solution),
+          },
+        },
+      });
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        addToast("Failed to generate PDF preview", "error");
+      }
+    } catch (error) {
+      console.error("PDF generation failed:", error);
+      addToast("Failed to generate PDF: " + error.message, "error");
+    }
+  };
 
   // Map API fields to table columns
   const columns = [
@@ -116,28 +170,42 @@ const BreakdownAuthorizationList = ({
   const searchFields = ["breakdownNo", "machineNo", "rectificationNo"];
 
   return (
-    <div className="h-full flex flex-col">
-      <CommonListViewTable
-        title="Authorization For Breakdown"
-        data={authData}
-        loading={loading}
-        columns={columns}
-        searchFields={searchFields}
-        onBack={onBack}
-        onAddNew={onAddNew}
-        onEdit={onEdit}
-        onView={false}
-        showSerialNumber={true}
-        itemsPerPageOptions={[5, 10, 20, 50, 100]}
-        defaultItemsPerPage={10}
-        emptyMessage="No Breakdown Authorizations found"
-        loadingMessage="Loading Breakdown Authorizations..."
-        enableRefresh={true}
-        onRefresh={loadBreakdownAuthorizations}
-        enableExport={true}
-        exportFileName="BreakdownAuthorizations"
-      />
-    </div>
+    <>
+      <div className="h-full flex flex-col">
+        <CommonListViewTable
+          title="Authorization For Breakdown"
+          data={authData}
+          loading={loading}
+          columns={columns}
+          searchFields={searchFields}
+          onBack={onBack}
+          onAddNew={onAddNew}
+          onEdit={onEdit}
+          onDownload={handleDownloadPDF}
+          onView={false}
+          showSerialNumber={true}
+          itemsPerPageOptions={[5, 10, 20, 50, 100]}
+          defaultItemsPerPage={10}
+          emptyMessage="No Breakdown Authorizations found"
+          loadingMessage="Loading Breakdown Authorizations..."
+          enableRefresh={true}
+          onRefresh={loadBreakdownAuthorizations}
+          enableExport={true}
+          exportFileName="BreakdownAuthorizations"
+        />
+      </div>
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 
