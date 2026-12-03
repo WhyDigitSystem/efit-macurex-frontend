@@ -1,50 +1,55 @@
 import React, { useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import { useToast } from "../../Toast/ToastContext";
+import lcPurchaseOrderShortCloseAPI from "../../../api/LabourCharges/lcPurchaseOrderShortCloseAPI";
 
 const LCPurchaseOrderShortCloseList = ({ onAddNew, onEdit, onBack }) => {
+  const [orgId] = useState(Number(localStorage.getItem("orgId")) || 0);
+  const [branchId] = useState(Number(localStorage.getItem("branchId")) || 0);
+  const { addToast } = useToast();
+
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
-    // Dummy Data
-    const dummyData = [
-      {
-        id: 1,
-        shortCloseNo: "LCSC001",
-        customerName: "ABC Appliances",
-        saNo: "SA001",
-        date: "17/11/2026",
-        referenceForShortClose: "Customer request",
-        active: true,
-      },
-      {
-        id: 2,
-        shortCloseNo: "LCSC002",
-        customerName: "Bosch Ltd",
-        saNo: "SA002",
-        date: "17/11/2026",
-        referenceForShortClose: "Order cancelled",
-        active: true,
-      },
-      {
-        id: 3,
-        shortCloseNo: "LCSC003",
-        customerName: "XYZ Industries",
-        saNo: "SA003",
-        date: "14/11/2026",
-        referenceForShortClose: "Excess quantity",
-        active: false,
-      },
-    ];
-    dummyData.sort((a, b) => b.id - a.id);
-    setData(dummyData);
-    setLoading(false);
+    try {
+      const list =
+        await lcPurchaseOrderShortCloseAPI.getLCPurchaseOrderShortCByOrgId(
+          branchId,
+          orgId,
+        );
+
+      const mapped = (list || [])
+        .map((item) => ({
+          id: item.id,
+          shortCloseNo: item.docId || "",
+          customerName:
+            item.customer?.customerName || item.customer?.customerCode || "",
+          saNo: item.saNo || "",
+          date: item.docDate || "",
+          referenceForShortClose: item.referenceForShortClose || "",
+          active: item.active === true,
+          raw: item,
+        }))
+        .sort((a, b) => (b.id || 0) - (a.id || 0));
+
+      setData(mapped);
+    } catch (error) {
+      console.error("Failed to load LC Purchase Order Short Close records:", error);
+      setData([]);
+      addToast("Failed to load LC Purchase Order Short Close records", "error");
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    loadData();
-  }, []);
+    if (orgId && branchId) {
+      loadData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, branchId]);
 
   const handleEdit = (row) => {
     onEdit(row);
@@ -69,7 +74,7 @@ const LCPurchaseOrderShortCloseList = ({ onAddNew, onEdit, onBack }) => {
       key: "date",
       label: "Date",
       accessor: "date",
-      type: "text",
+      type: "date",
       noWrap: true,
     },
     {
@@ -119,14 +124,14 @@ const LCPurchaseOrderShortCloseList = ({ onAddNew, onEdit, onBack }) => {
       label: "Active",
       field: "active",
       filterValue: "active",
-      activeValue: "Active",
+      activeValue: true,
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
       filterValue: "inactive",
-      activeValue: "Active",
+      activeValue: true,
     },
   ];
 

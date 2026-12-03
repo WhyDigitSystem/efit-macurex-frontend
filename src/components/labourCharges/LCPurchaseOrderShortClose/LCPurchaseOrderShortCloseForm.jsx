@@ -1,5 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Save, X, Plus, Trash2 } from "lucide-react";
+import { useToast } from "../../Toast/ToastContext";
+import lcPurchaseOrderShortCloseAPI from "../../../api/LabourCharges/lcPurchaseOrderShortCloseAPI";
 
 const controlClasses =
   "w-full h-[30px] px-2 rounded border text-xs leading-none transition-colors " +
@@ -86,51 +88,6 @@ const Field = ({
 const fieldGrid =
   "grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-2 items-start";
 
-// Dummy data for dropdowns
-// Customer master - name fills automatically on selection
-const CUSTOMER_OPTIONS = [
-  { value: "cust_001", label: "CUST001", name: "ABC Appliances" },
-  { value: "cust_002", label: "CUST002", name: "Bosch Ltd" },
-  { value: "cust_003", label: "CUST003", name: "XYZ Industries" },
-];
-
-const SA_NO_OPTIONS = [
-  { value: "sa_001", label: "SA001" },
-  { value: "sa_002", label: "SA002" },
-  { value: "sa_003", label: "SA003" },
-];
-
-const ITEM_OPTIONS = [
-  {
-    value: "item_001",
-    label: "ITEM001",
-    description: "Housing Cover - Coated",
-    orderQty: "500",
-    suppliedQty: "180",
-  },
-  {
-    value: "item_002",
-    label: "ITEM002",
-    description: "Bracket Assembly - Plated",
-    orderQty: "1200",
-    suppliedQty: "300",
-  },
-  {
-    value: "item_003",
-    label: "ITEM003",
-    description: "Base Plate - Treated",
-    orderQty: "300",
-    suppliedQty: "0",
-  },
-  {
-    value: "item_004",
-    label: "ITEM004",
-    description: "Steel Sheet 1.2mm",
-    orderQty: "800",
-    suppliedQty: "350",
-  },
-];
-
 const emptyRow = () => ({
   id: Date.now() + Math.random(),
   itemCode: "",
@@ -147,10 +104,37 @@ const TABS = [
   { key: "preClosedSummary", label: "2-SO Pre Closed Summary" },
 ];
 
+// Merge API-loaded values into the existing dropdown options without duplicates
+const mergeOptions = (current, incoming) => {
+  const map = new Map(current.map((opt) => [String(opt.value), opt]));
+  (incoming || []).forEach((opt) => {
+    if (opt && opt.value != null && !map.has(String(opt.value))) {
+      map.set(String(opt.value), opt);
+    }
+  });
+  return Array.from(map.values());
+};
+
 const LCPurchaseOrderShortCloseForm = ({ data, onBack }) => {
+  const [orgId] = useState(Number(localStorage.getItem("orgId")) || 0);
+  const [branchId] = useState(Number(localStorage.getItem("branchId")) || 0);
+  const { addToast } = useToast();
+
+  const financialYear = String(new Date().getFullYear());
+
   const [activeTab, setActiveTab] = useState("preClosedDetail");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+
+  const [customerOptions, setCustomerOptions] = useState([]);
+  const [itemOptions, setItemOptions] = useState([]);
+
+  const [recordId, setRecordId] = useState(data?.id ?? null);
+  const [recordActive, setRecordActive] = useState(data?.active ?? true);
+  const [recordCreatedBy, setRecordCreatedBy] = useState(
+    data?.createdBy || "",
+  );
 
   const [form, setForm] = useState({
     customerId: data?.customerId || "",
@@ -162,6 +146,151 @@ const LCPurchaseOrderShortCloseForm = ({ data, onBack }) => {
   });
 
   const [rows, setRows] = useState([emptyRow()]);
+
+  const initializedRef = useRef(false);
+
+  useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
+    const init = async () => {
+      setLoading(true);
+      try {
+        // Customer dropdown
+        let customerOpts = [];
+        try {
+          const customers =
+            await lcPurchaseOrderShortCloseAPI.getCustomerByOrgId(
+              branchId,
+              orgId,
+            );
+          customerOpts = (customers || []).map((c) => ({
+            value: String(c.id),
+            label: c.customerCode
+              ? `${c.customerCode} - ${c.customerName || ""}`
+              : c.customerName || String(c.id),
+            name: c.customerName || "",
+          }));
+        } catch (error) {
+          console.error("Failed to load customers:", error);
+        }
+
+        // Item dropdown
+        let itemOpts = [];
+        try {
+          const items =
+            await lcPurchaseOrderShortCloseAPI.getItemMasterByOrgId(
+              branchId,
+              orgId,
+            );
+          itemOpts = (items || []).map((it) => ({
+            value: String(it.id),
+            label: it.itemCode
+              ? `${it.itemCode} - ${it.itemDescription || ""}`
+              : String(it.id),
+            description: it.itemDescription || "",
+            unit: it.primaryUnits?.primaryUnit || "",
+          }));
+        } catch (error) {
+          console.error("Failed to load items:", error);
+        }
+
+        setCustomerOptions(customerOpts);
+        setItemOptions(itemOpts);
+
+        if (data?.id) {
+          const record =
+            await lcPurchaseOrderShortCloseAPI.getLCPurchaseOrderShortCById(
+              data.id,
+            );
+
+          if (!record) return;
+
+          const details =
+            record.lcPurchaseOrderShortCDetailsResponseDTO || [];
+
+          // Ensure the saved customer is selectable even if not in master
+          if (record.customer?.id != null) {
+            setCustomerOptions((prev) =>
+              mergeOptions(prev, [
+                {
+                  value: String(record.customer.id),
+                  label:
+                    record.customer.customerName ||
+                    record.customer.customerCode ||
+                    String(record.customer.id),
+                  name: record.customer.customerName || "",
+                },
+              ]),
+            );
+          }
+
+          // Ensure the saved items are selectable even if not in master
+          const detailItemOpts = details
+            .filter((d) => d.item?.id != null)
+            .map((d) => ({
+              value: String(d.item.id),
+              label: d.item.itemCode
+                ? `${d.item.itemCode} - ${d.item.itemDescription || ""}`
+                : String(d.item.id),
+              description: d.item.itemDescription || "",
+            }));
+          setItemOptions((prev) => mergeOptions(prev, detailItemOpts));
+
+          setForm({
+            customerId:
+              record.customer?.id != null ? String(record.customer.id) : "",
+            shortCloseNo: record.docId || "",
+            customerName: record.customer?.customerName || "",
+            date: record.docDate || "",
+            saNo: record.saNo || "",
+            referenceForShortClose: record.referenceForShortClose || "",
+          });
+
+          setRows(
+            details.length > 0
+              ? details.map((d, i) => ({
+                  id: d.id ?? Date.now() + i,
+                  detailId: d.id ?? null,
+                  itemCode: d.item?.id != null ? String(d.item.id) : "",
+                  itemDescription: d.item?.itemDescription || "",
+                  orderQty: d.orderQty ?? "",
+                  suppliedQty: d.suppliedQty ?? "",
+                  pendingQty: d.pendingQty ?? "",
+                  qtyReqd: d.qtyReqd ?? "",
+                  shortCloseQty: d.shortCloseQty ?? "",
+                }))
+              : [emptyRow()],
+          );
+
+          setRecordId(record.id ?? data.id);
+          setRecordActive(record.active ?? true);
+          setRecordCreatedBy(record.createdBy || "");
+        } else {
+          const docId =
+            await lcPurchaseOrderShortCloseAPI.getLCPurchaseOrderShortCDocId(
+              financialYear,
+              orgId,
+            );
+
+          if (docId) {
+            setForm((prev) => ({ ...prev, shortCloseNo: docId }));
+          }
+        }
+      } catch (error) {
+        console.error(
+          "Failed to initialize LC Purchase Order Short Close form:",
+          error,
+        );
+        addToast("Failed to load LC Purchase Order Short Close data", "error");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -175,7 +304,9 @@ const LCPurchaseOrderShortCloseForm = ({ data, onBack }) => {
 
       // Customer selection fills name
       if (name === "customerId") {
-        const cust = CUSTOMER_OPTIONS.find((c) => c.value === value);
+        const cust = customerOptions.find(
+          (c) => String(c.value) === String(value),
+        );
         next.customerName = cust?.name || "";
       }
 
@@ -187,18 +318,21 @@ const LCPurchaseOrderShortCloseForm = ({ data, onBack }) => {
     const updatedRows = [...rows];
     let row = { ...updatedRows[index], [field]: value };
 
-    // Item selection fills description, order / supplied qty and pending qty
+    // Item selection fills description; qty fields only when supplied by source
     if (field === "itemCode") {
-      const item = ITEM_OPTIONS.find((i) => i.value === value);
-      const orderQty = parseFloat(item?.orderQty) || 0;
-      const suppliedQty = parseFloat(item?.suppliedQty) || 0;
+      const item = itemOptions.find((i) => String(i.value) === String(value));
       row = {
         ...row,
         itemDescription: item?.description || "",
-        orderQty: item?.orderQty || "",
-        suppliedQty: item?.suppliedQty || "",
-        pendingQty: item ? (orderQty - suppliedQty).toFixed(2) : "",
       };
+
+      if (item?.orderQty !== undefined) {
+        const orderQty = parseFloat(item.orderQty) || 0;
+        const suppliedQty = parseFloat(item.suppliedQty) || 0;
+        row.orderQty = item.orderQty ?? "";
+        row.suppliedQty = item.suppliedQty ?? "";
+        row.pendingQty = (orderQty - suppliedQty).toFixed(2);
+      }
     }
 
     updatedRows[index] = row;
@@ -216,8 +350,10 @@ const LCPurchaseOrderShortCloseForm = ({ data, onBack }) => {
   const getAvailableItems = (currentIndex) => {
     const selectedItems = rows
       .filter((_, index) => index !== currentIndex)
-      .map((row) => row.itemCode);
-    return ITEM_OPTIONS.filter((item) => !selectedItems.includes(item.value));
+      .map((row) => String(row.itemCode));
+    return itemOptions.filter(
+      (item) => !selectedItems.includes(String(item.value)),
+    );
   };
 
   const validate = () => {
@@ -231,18 +367,74 @@ const LCPurchaseOrderShortCloseForm = ({ data, onBack }) => {
     if (!validate()) return;
     setIsSubmitting(true);
 
-    const payload = { ...form, rows };
-    console.log("Saving payload:", payload);
+    const isUpdate = Boolean(recordId);
 
-    setTimeout(() => {
-      alert(
-        data
-          ? "LC Purchase Order Short Close Updated Successfully!"
-          : "LC Purchase Order Short Close Saved Successfully!",
-      );
+    const payload = {
+      ...(isUpdate ? { id: recordId } : {}),
+      active: recordActive,
+      branch: Number(branchId),
+      cancelRemarks: "",
+      createdBy: recordCreatedBy || localStorage.getItem("usersId") || "",
+      customer: Number(form.customerId) || 0,
+      financialYear,
+      lcPurchaseOrderShortCDetailsDTO: rows
+        .filter((row) => row.itemCode)
+        .map((row) => ({
+          ...(row.detailId ? { id: row.detailId } : {}),
+          item: Number(row.itemCode) || 0,
+          orderQty: Number(row.orderQty) || 0,
+          pendingQty: Number(row.pendingQty) || 0,
+          qtyReqd: Number(row.qtyReqd) || 0,
+          shortCloseQty: Number(row.shortCloseQty) || 0,
+          suppliedQty: Number(row.suppliedQty) || 0,
+        })),
+      orgId: Number(orgId),
+      referenceForShortClose: form.referenceForShortClose || "",
+      saNo: form.saNo || "",
+    };
+
+    console.log("LC Purchase Order Short Close Payload:", payload);
+
+    try {
+      const response =
+        await lcPurchaseOrderShortCloseAPI.createUpdateLCPurchaseOrderShortClose(
+          payload,
+        );
+
+      if (response?.status) {
+        addToast(
+          response?.paramObjectsMap?.message ||
+            (isUpdate
+              ? "LC Purchase Order Short Close updated successfully!"
+              : "LC Purchase Order Short Close created successfully!"),
+          "success",
+        );
+        onBack();
+      } else {
+        addToast(
+          response?.errors?.[0]?.shortMessage ||
+            response?.errors?.[0]?.longMessage ||
+            response?.message ||
+            "Failed to save LC Purchase Order Short Close.",
+          "error",
+        );
+      }
+    } catch (err) {
+      console.error("Save LC Purchase Order Short Close Error:", err);
+      if (err.response?.data) {
+        addToast(
+          err.response.data.message ||
+            err.response.data.statusMessage ||
+            err.response.data.error ||
+            JSON.stringify(err.response.data),
+          "error",
+        );
+      } else {
+        addToast("Something went wrong.", "error");
+      }
+    } finally {
       setIsSubmitting(false);
-      onBack();
-    }, 1000);
+    }
   };
 
   const tabButtonClass = (key) =>
@@ -291,7 +483,7 @@ const LCPurchaseOrderShortCloseForm = ({ data, onBack }) => {
             onChange={handleChange}
             error={fieldErrors.customerId}
             required
-            options={CUSTOMER_OPTIONS.map(({ value, label }) => ({
+            options={customerOptions.map(({ value, label }) => ({
               value,
               label,
             }))}
@@ -299,7 +491,11 @@ const LCPurchaseOrderShortCloseForm = ({ data, onBack }) => {
           <Field
             label="Short Close NO"
             name="shortCloseNo"
-            value={form.shortCloseNo || "Auto"}
+            value={
+              loading
+                ? "Generating..."
+                : form.shortCloseNo || "Auto"
+            }
             onChange={handleChange}
             disabled
           />
@@ -319,12 +515,11 @@ const LCPurchaseOrderShortCloseForm = ({ data, onBack }) => {
           />
 
           <Field
-            type="select"
             label="S.A.NO."
             name="saNo"
             value={form.saNo}
             onChange={handleChange}
-            options={SA_NO_OPTIONS}
+            placeholder="Enter S.A.NO."
           />
         </div>
 
