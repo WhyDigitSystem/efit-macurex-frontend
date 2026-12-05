@@ -53,7 +53,6 @@ const labelClasses = "block text-[11px] text-gray-500 dark:text-gray-400 mb-0.5"
 const fieldGrid =
   "grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-x-4 gap-y-3 items-start";
 
-// Spacious grid used inside the child tabs so fields breathe more.
 const subTabFieldGrid =
   "grid grid-cols-[repeat(auto-fit,minmax(210px,1fr))] gap-x-5 gap-y-4 items-start";
 
@@ -264,8 +263,6 @@ const TableRow = ({ children, index, onRemove, disabled }) => (
   </tr>
 );
 
-/* Generic dynamic table. Supports text / number / date / select / readonly
-   columns. Options may be plain strings or { value, label } objects. */
 const DynamicTable = ({ columns, rows, onCellChange, onRemoveRow }) => (
   <TableWrapper>
     <TableHead headers={["#", ...columns.map((c) => c.label), "Action"]} />
@@ -358,6 +355,15 @@ const emptyInspectionRow = () => ({
 
 const fmtDate = (value) => (value ? dayjs(value).format("YYYY-MM-DD") : "");
 
+const getFinancialYear = () => {
+  const now = dayjs();
+  const year = now.month() >= 3 ? now.year() : now.year() - 1; // Apr–Mar
+  return String(year);
+};
+
+const numOrZero = (v) =>
+  v === "" || v === null || v === undefined ? 0 : Number(v);
+
 /* ---------------------------------------------------------------------------- */
 
 const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
@@ -378,6 +384,9 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
 
+  const [record, setRecord] = useState(data || null);
+  const [loadingRecord, setLoadingRecord] = useState(false);
+
   const [plantOptions, setPlantOptions] = useState([]);
   const [locationOptions, setLocationOptions] = useState([]);
   const [itemOptions, setItemOptions] = useState([]);
@@ -386,75 +395,70 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
   const [customerOptions, setCustomerOptions] = useState([]);
   const [employeeOptions, setEmployeeOptions] = useState([]);
 
-  const [header, setHeader] = useState(() => {
-    const base = {
-      plantId: data?.plantId?.id ?? data?.plantId ?? "",
-      belongsTo: data?.belongsTo || "",
-      transferSlipNo: data?.transferSlipNo || "",
-      date: data?.date || dayjs().format("YYYY-MM-DD"),
-      itemDescription:
-        data?.itemDescription?.itemDescription ??
-        data?.itemDescription ??
-        "",
-      itemCode: data?.itemCode?.id ?? data?.itemCode ?? "",
-      itemDrawingNo: data?.itemDrawingNo || "",
-      productionScheduleOrderNo: data?.productionScheduleOrderNo || "",
-      producedQty: data?.producedQty ?? "",
-      scheduleOrderDate: data?.scheduleOrderDate || "",
-      scheduleQty: data?.scheduleQty ?? "",
-      fromLocation: data?.fromLocation || "",
-      customerName: data?.customerName || "",
-      customerCode: data?.customerCode?.id ?? data?.customerCode ?? "",
-      customerPartNo: data?.customerPartNo || "",
-      stock: data?.stock ?? "",
-      lcDeliveryScheduleNo: data?.lcDeliveryScheduleNo || "",
-      purchaseOrderNo: data?.purchaseOrderNo || "",
-      invoiceNo: data?.invoiceNo || "",
-      invoiceDate: data?.invoiceDate || "",
-      initialPlanNo: data?.initialPlanNo || "",
-      attachmentPath: data?.attachmentPath || "",
-      active: data?.active !== false,
-    };
-    base.date = fmtDate(base.date);
-    base.scheduleOrderDate = fmtDate(base.scheduleOrderDate);
-    base.invoiceDate = fmtDate(base.invoiceDate);
-    return base;
-  });
+  const [header, setHeader] = useState(() => ({
+    id: 0,
+    plantId: "",
+    belongsTo: "",
+    inspectionNo: "",
+    transferSlipNo: "",
+    transferSlipDate: "",
+    date: dayjs().format("YYYY-MM-DD"),
+    itemCode: "",
+    itemDescription: "",
+    itemDrawingNo: "",
+    productionScheduleOrderNo: "",
+    producedQty: "",
+    scheduleOrderDate: "",
+    scheduleQty: "",
+    fromLocation: "",
+    customerName: "",
+    customerCode: "",
+    customerPartNo: "",
+    stock: "",
+    lcDeliveryScheduleNo: "",
+    purchaseOrderNo: "",
+    invoiceNo: "",
+    invoiceDate: "",
+    initialPlanNo: "",
+    attachmentPath: "",
+    active: true,
+    financialYear: getFinancialYear(),
+  }));
 
-  const [inspectionRows, setInspectionRows] = useState(
-    data?.inspectionDetails?.length
-      ? data.inspectionDetails
-      : [emptyInspectionRow()],
-  );
+  const [inspectionRows, setInspectionRows] = useState([emptyInspectionRow()]);
 
   const [summary, setSummary] = useState({
-    qtyPassed: data?.preInspectionSummary?.qtyPassed ?? "",
-    toLocation:
-      data?.preInspectionSummary?.toLocation?.id ??
-      data?.preInspectionSummary?.toLocation ??
-      "",
-    rate: data?.preInspectionSummary?.rate ?? "",
-    rejectedQty: data?.preInspectionSummary?.rejectedQty ?? "",
-    rejectedLocation:
-      data?.preInspectionSummary?.rejectedLocation?.id ??
-      data?.preInspectionSummary?.rejectedLocation ??
-      "",
-    reasonForRejection: data?.preInspectionSummary?.reasonForRejection || "",
-    scrapQty: data?.preInspectionSummary?.scrapQty ?? "",
-    reworkQty: data?.preInspectionSummary?.reworkQty ?? "",
-    reasonForRework: data?.preInspectionSummary?.reasonForRework || "",
-    remarks: data?.preInspectionSummary?.remarks || "",
-    inspectedBy:
-      data?.preInspectionSummary?.inspectedBy?.id ??
-      data?.preInspectionSummary?.inspectedBy ??
-      "",
-    checkedBy:
-      data?.preInspectionSummary?.checkedBy?.id ??
-      data?.preInspectionSummary?.checkedBy ??
-      "",
+    qtyInspected: "",
+    qtyPassed: "",
+    toLocation: "",
+    rate: "",
+    rejectedQty: "",
+    rejectedLocation: "",
+    reasonForRejection: "",
+    scrapQty: "",
+    reworkQty: "",
+    reasonForRework: "",
+    remarks: "",
+    inspectedBy: "",
+    checkedBy: "",
   });
 
   /* ---------------- Lookup loading ---------------- */
+
+  const loadLocations = useCallback(async () => {
+    try {
+      const res = await locationMasterAPI.getLocationMasterByOrgId(orgId, branch);
+      setLocationOptions(
+        (res || []).map((l) => ({
+          value: l.id,
+          label: l.locationName || l.locationCode || l.id,
+        })),
+      );
+    } catch (error) {
+      console.error("Failed to load location options:", error);
+      setLocationOptions([]);
+    }
+  }, [orgId, branch]);
 
   const loadPlants = useCallback(async () => {
     try {
@@ -480,11 +484,6 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
       setPlantOptions([]);
     }
   }, [orgId, isMacurex]);
-
-  // From / To / Rejected Location reuse the same plant/branch list as Plant ID.
-  useEffect(() => {
-    setLocationOptions(plantOptions);
-  }, [plantOptions]);
 
   const loadItems = useCallback(async () => {
     try {
@@ -559,8 +558,145 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
       loadUnits();
       loadCustomers();
       loadEmployees();
+      loadLocations();
     }
-  }, [orgId, branch, loadItems, loadUnits, loadCustomers, loadEmployees]);
+  }, [orgId, branch, loadItems, loadUnits, loadCustomers, loadEmployees, loadLocations]);
+
+  /* ---------------- Fetch full record on edit ---------------- */
+
+  useEffect(() => {
+    const fetchFullRecord = async () => {
+      if (!data?.id) {
+        setRecord(null);
+        return;
+      }
+      // If the parent already passed a full record (with inspectionDetails), use it.
+      if (data?.inspectionDetails?.length) {
+        setRecord(data);
+        return;
+      }
+      try {
+        setLoadingRecord(true);
+        const full =
+          await preDeliveryInspectionReportAPI.getPreDeliveryInspectionReportById(
+            data.id,
+          );
+        if (full) setRecord(full);
+      } catch (error) {
+        console.error("Failed to fetch Pre-Delivery Inspection record:", error);
+        addToast("Failed to load inspection details");
+      } finally {
+        setLoadingRecord(false);
+      }
+    };
+    fetchFullRecord();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.id, data?.inspectionDetails]);
+
+  /* ---------------- Hydrate form when record changes ---------------- */
+
+  useEffect(() => {
+    if (!record) return;
+
+    // ----- Header -----
+    setHeader({
+      id: record.id ?? 0,
+      plantId: record.branch?.id ?? record.plantId?.id ?? record.plantId ?? "",
+      belongsTo: record.belongsTo || "",
+      inspectionNo: record.docId || record.inspectionNo || "",
+      transferSlipNo: record.transferSlipNo || "",
+      transferSlipDate: fmtDate(record.transferSlipDate),
+      date: fmtDate(record.date) || dayjs().format("YYYY-MM-DD"),
+      itemCode: record.itemCode?.id ?? record.item?.id ?? "",
+      itemDescription:
+        record.itemCode?.itemDescription ||
+        record.itemDescription?.itemDescription ||
+        record.itemDescription ||
+        "",
+      itemDrawingNo: record.itemDrawingNo || "",
+      productionScheduleOrderNo: record.prodSchOrdNo || "",
+      producedQty: record.producedQty ?? "",
+      scheduleOrderDate: fmtDate(record.schOrdDate),
+      scheduleQty: record.schQty ?? "",
+      fromLocation: record.fromLocation?.id ?? record.fromLocation ?? "",
+      customerName: record.customerName || "",
+      customerCode:
+        record.customerCode?.id ?? record.customerCode ?? "",
+      customerPartNo: record.custPartNo || "",
+      stock: record.stock ?? "",
+      lcDeliveryScheduleNo: record.lcDeliverySchNo || "",
+      purchaseOrderNo: record.poNo || "",
+      invoiceNo: record.invNo || "",
+      invoiceDate: fmtDate(record.invDate),
+      initialPlanNo: record.initialPlanNo || "",
+      attachmentPath: record.attachmentPath || "",
+      active: record.active === "Active" || record.active === true,
+      financialYear: record.financialYear || getFinancialYear(),
+    });
+
+    // ----- Inspection details -----
+    setInspectionRows(
+      record.inspectionDetails?.length
+        ? record.inspectionDetails.map((r) => ({
+          parameter: r.parameter || "",
+          parameterType: r.parameterType || "",
+          specification: r.specification || "",
+          instrumentName: r.instrumentName || "",
+          unit: r.unit?.id ?? r.unit ?? "",
+          tol: r.tol ?? "",
+          method: r.method || "",
+          obs1: r.obs1 || "",
+          obs2: r.obs2 || "",
+          obs3: r.obs3 || "",
+          obs4: r.obs4 || "",
+          obs5: r.obs5 || "",
+        }))
+        : [emptyInspectionRow()],
+    );
+
+    // ----- Summary -----
+    setSummary({
+      qtyInspected: record.qtyInspected ?? "",
+      qtyPassed: record.qtyPassed ?? "",
+      toLocation:
+        record.toLocation?.id ??
+        record.toLocationId?.id ??
+        record.toLocationId ??
+        "",
+      rate: record.rate ?? "",
+      rejectedQty: record.rejQty ?? "",
+      rejectedLocation:
+        record.rejectedLocation?.id ?? record.rejectedLocation ?? "",
+      reasonForRejection: record.reasonForRejection || "",
+      scrapQty: record.scrapQty ?? "",
+      reworkQty: record.reworkQty ?? "",
+      reasonForRework: record.reasonForRework || "",
+      remarks: record.remarks || "",
+      inspectedBy: record.inspectedBy?.id ?? record.inspectedBy ?? "",
+      checkedBy: record.checkedBy?.id ?? record.checkedBy ?? "",
+    });
+  }, [record]);
+
+  /* ---------------- Auto-fetch Inspection No (docId) for new records ------- */
+
+  useEffect(() => {
+    const fetchDocId = async () => {
+      if (data?.id || record?.id || !orgId) return;
+      try {
+        const docId =
+          await preDeliveryInspectionReportAPI.getPreDeliveryInspectionDocId(
+            getFinancialYear(),
+            orgId,
+          );
+        if (docId) {
+          setHeader((prev) => ({ ...prev, inspectionNo: docId }));
+        }
+      } catch (error) {
+        console.error("Failed to fetch inspection doc id:", error);
+      }
+    };
+    fetchDocId();
+  }, [orgId, data?.id, record?.id]);
 
   /* ---------------- Handlers ---------------- */
 
@@ -603,7 +739,7 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
     setSummary((prev) => ({ ...prev, [name]: value }));
   };
 
-  /* ---------------- Validation & Save ---------------- */
+  /* ---------------- Validation ---------------- */
 
   const validate = () => {
     const errors = {};
@@ -614,8 +750,7 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
     if (!header.itemDescription?.trim())
       errors.itemDescription = "Item Description is required";
     if (!header.itemCode) errors.itemCode = "Item Code is required";
-    if (!header.fromLocation)
-      errors.fromLocation = "From Location is required";
+    if (!header.fromLocation) errors.fromLocation = "From Location is required";
     if (!header.customerCode) errors.customerCode = "Customer Code is required";
 
     const hasValidRow = inspectionRows.some(
@@ -625,8 +760,7 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
       errors.inspectionDetails =
         "Add at least one inspection row with Parameter and Parameter Type";
 
-    if (!summary.qtyPassed)
-      errors.qtyPassed = "Qty Passed is required";
+    if (!summary.qtyPassed) errors.qtyPassed = "Qty Passed is required";
     if (!summary.toLocation) errors.toLocation = "To Location is required";
     if (!summary.rate && Number(summary.rate) !== 0)
       errors.rate = "Rate is required";
@@ -637,25 +771,95 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
     return Object.keys(errors).length === 0;
   };
 
+  /* ---------------- Save ---------------- */
+
   const handleSave = async () => {
     if (!validate()) return;
 
     setIsSubmitting(true);
 
-    const isUpdate = Boolean(data?.id);
+    const isUpdate = Boolean(record?.id);
 
-    // Single-transaction payload: header + inspection details + summary.
-    // The backend maintains the complete inspection history with approval
-    // tracking (server-side validation).
     const payload = {
-      ...(isUpdate ? { id: data.id } : {}),
+      // identifiers (no `id` on create — only added below when updating)
       orgId,
       branch,
-      ...header,
-      inspectionDetails: inspectionRows.filter((r) => r.parameter?.trim()),
-      preInspectionSummary: summary,
-      createdBy: isUpdate ? data?.createdBy || usersId : usersId,
-      ...(isUpdate ? { updatedBy: usersId } : {}),
+      active: header.active !== false,
+      cancel: false,
+      cancelRemarks: "",
+
+      // header
+      belongsTo: header.belongsTo || "",
+      date: header.date || null,
+      financialYear: header.financialYear || getFinancialYear(),
+
+      // location / plant
+      fromLocation: numOrZero(header.fromLocation),
+
+      // item
+      item: numOrZero(header.itemCode),
+      itemDrawingNo: header.itemDrawingNo || "",
+
+      // customer
+      customerCode:
+        typeof header.customerCode === "string"
+          ? header.customerCode
+          : String(header.customerCode ?? ""),
+      customerName: header.customerName || "",
+      custPartNo: header.customerPartNo || "",
+
+      // schedule / order
+      prodSchOrdNo: header.productionScheduleOrderNo || "",
+      producedQty: numOrZero(header.producedQty),
+      schOrdDate: header.scheduleOrderDate || null,
+      schQty: numOrZero(header.scheduleQty),
+      transferSlipNo: header.transferSlipNo || "",
+      transferSlipDate: header.transferSlipDate || null,
+      lcDeliverySchNo: header.lcDeliveryScheduleNo || "",
+      poNo: header.purchaseOrderNo || "",
+      invNo: header.invoiceNo || "",
+      invDate: header.invoiceDate || null,
+      initialPlanNo: header.initialPlanNo || "",
+      stock: numOrZero(header.stock),
+
+      // summary
+      qtyInspected: numOrZero(summary.qtyInspected),
+      qtyPassed: numOrZero(summary.qtyPassed),
+      rate: numOrZero(summary.rate),
+      rejQty: numOrZero(summary.rejectedQty),
+      rejectedLocation: numOrZero(summary.rejectedLocation),
+      reasonForRejection: summary.reasonForRejection || "",
+      scrapQty: numOrZero(summary.scrapQty),
+      reworkQty: numOrZero(summary.reworkQty),
+      reasonForRework: summary.reasonForRework || "",
+      remarks: summary.remarks || "",
+      inspectedBy: numOrZero(summary.inspectedBy),
+      checkedBy: numOrZero(summary.checkedBy),
+      toLocationId: numOrZero(summary.toLocation),
+
+      // child table
+      inspectionDetails: inspectionRows
+        .filter((r) => r.parameter?.trim())
+        .map((r) => ({
+          parameter: r.parameter || "",
+          parameterType: r.parameterType || "",
+          specification: r.specification || "",
+          instrumentName: r.instrumentName || "",
+          unit: numOrZero(r.unit),
+          tol: r.tol === "" || r.tol == null ? "" : String(r.tol),
+          method: r.method || "",
+          obs1: r.obs1 || "",
+          obs2: r.obs2 || "",
+          obs3: r.obs3 || "",
+          obs4: r.obs4 || "",
+          obs5: r.obs5 || "",
+        })),
+
+      // audit
+      createdBy: isUpdate ? record?.createdBy || usersId : usersId,
+
+      // only on update
+      ...(isUpdate ? { id: record.id, updatedBy: usersId } : {}),
     };
 
     try {
@@ -700,6 +904,14 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
 
   const activeTabMeta = CHILD_TABS.find((t) => t.key === activeChildTab);
 
+  if (loadingRecord && !record) {
+    return (
+      <div className="w-full p-2 text-xs text-gray-500 dark:text-gray-400">
+        Loading Pre-Delivery Inspection Report…
+      </div>
+    );
+  }
+
   return (
     <div className="w-full p-2">
       {/* Header */}
@@ -712,8 +924,9 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
         </button>
 
         <h2 className="text-base font-semibold text-gray-900 dark:text-white">
-          {data
-            ? "Edit Pre-Delivery Inspection Report"
+          {record?.id
+            ? `Edit Pre-Delivery Inspection Report${loadingRecord ? " (loading…)" : ""
+            }`
             : "Add Pre-Delivery Inspection Report"}
         </h2>
       </div>
@@ -749,18 +962,19 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
               name="inspectionNo"
               value={header.inspectionNo}
               onChange={handleHeaderChange}
-            />
-            <Field
-              type="date"
-              label="Inspection Date"
-              name="inspectionDate"
-              value={header.inspectionDate}
-              onChange={handleHeaderChange}
+              disabled
             />
             <Field
               label="Transfer Slip No"
               name="transferSlipNo"
               value={header.transferSlipNo}
+              onChange={handleHeaderChange}
+            />
+            <Field
+              type="date"
+              label="Transfer Slip Date"
+              name="transferSlipDate"
+              value={header.transferSlipDate}
               onChange={handleHeaderChange}
             />
             <Field
@@ -985,6 +1199,13 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
               <div className={subTabFieldGrid}>
                 <Field
                   type="number"
+                  label="Qty Inspected"
+                  name="qtyInspected"
+                  value={summary.qtyInspected}
+                  onChange={handleSummaryChange}
+                />
+                <Field
+                  type="number"
                   label="Qty Passed"
                   name="qtyPassed"
                   value={summary.qtyPassed}
@@ -1090,7 +1311,7 @@ const PreDeliveryInspectionReportForm = ({ data, onBack }) => {
           onCancel={onBack}
           onSave={handleSave}
           isSubmitting={isSubmitting}
-          saveLabel={data ? "Update" : "Save"}
+          saveLabel={record?.id ? "Update" : "Save"}
         />
       </div>
     </div>

@@ -1,7 +1,10 @@
+// DeliveryChallanCumGatePassList.jsx
 import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import deliveryChallanCumGatePassAPI from "../../../api/quality/deliveryChallanCumGatePassAPI";
 import { toast } from "../../../utils/toast";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateDeliveryChallanCumGatePassPDF from "./DeliveryChallanCumGatePassPDF";
 
 const DeliveryChallanCumGatePassList = ({
   onAddNew,
@@ -11,6 +14,7 @@ const DeliveryChallanCumGatePassList = ({
 }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = localStorage.getItem("orgId");
   const BRANCH_ID = localStorage.getItem("branchId");
@@ -36,6 +40,82 @@ const DeliveryChallanCumGatePassList = ({
   useEffect(() => {
     loadRecords();
   }, [loadRecords, refreshTrigger]);
+
+  const safeStr = (v) => {
+    if (v === undefined || v === null) return "";
+    const s = String(v).trim();
+    return s.length === 0 ? "" : s;
+  };
+
+  const handleDownloadPDF = (row) => {
+    try {
+      const raw = row || {};
+
+      const details = (
+        raw.deliveryChallanCumGatePassDetails || []
+      ).map((d) => ({
+        item: {
+          itemCode: safeStr(d.item?.itemCode),
+          itemDescription: safeStr(d.item?.itemDescription),
+        },
+        hsnSacCode: {
+          hsn: safeStr(d.hsnSacCode?.hsn),
+        },
+        unit: {
+          unitId: safeStr(d.unit?.unitId),
+          unitDescription: safeStr(d.unit?.unitDescription),
+        },
+        stock: Number(d.stock) || 0,
+        availableQty: Number(d.availableQty) || 0,
+        qty: Number(d.qty) || 0,
+        dueDate: d.dueDate || "",
+        previousQty: Number(d.previousQty) || 0,
+        lcRate: Number(d.lcRate) || 0,
+        rate: Number(d.rate) || 0,
+        amount: Number(d.amount) || 0,
+      }));
+
+      const result = generateDeliveryChallanCumGatePassPDF({
+        company: {
+          name: raw.branch?.branchName || "Company Name",
+        },
+        challan: {
+          docId: safeStr(raw.docId),
+          header: {
+            docId: safeStr(raw.docId),
+            docDate: raw.docDate || "",
+            plant: safeStr(raw.branch?.branchName || raw.branch?.branchCode),
+            department: safeStr(
+              raw.department?.departmentName || raw.department?.departmentCode
+            ),
+            belongsTo: safeStr(raw.belongsTo),
+            type: safeStr(raw.type),
+            partyName: safeStr(raw.customer?.customerName),
+            partyAddress: safeStr(raw.customer?.address),
+            gstNo: safeStr(raw.customer?.gstNo || raw.gstnNo),
+            fromLocation: safeStr(raw.fromLocation?.locationName),
+            modeOfTransport: safeStr(raw.modeOfTransport),
+            vehicleNo: safeStr(raw.vehicleNo),
+            workOrderNo: safeStr(raw.workOrderNo),
+            preparedBy: safeStr(raw.preparedBy?.employeeName),
+            financialYear: safeStr(raw.financialYear),
+            remarks: safeStr(raw.remarks),
+            active: raw.active === "Active" || raw.active === true ? "Active" : "Inactive",
+          },
+          details,
+        },
+      });
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate PDF preview");
+      }
+    } catch (error) {
+      console.error("PDF generation failed:", error);
+      toast.error("Failed to generate PDF: " + error.message);
+    }
+  };
 
   const columns = [
     {
@@ -90,12 +170,6 @@ const DeliveryChallanCumGatePassList = ({
           : row.partyPlantName || row.partyPlantId,
       type: "text",
     },
-    // {
-    //   key: "refNo",
-    //   label: "Ref No",
-    //   accessor: (row) => row.refNo,
-    //   type: "text",
-    // },
     {
       key: "fromLocation",
       label: "From Location",
@@ -173,28 +247,42 @@ const DeliveryChallanCumGatePassList = ({
   ];
 
   return (
-    <CommonListViewTable
-      title="Delivery Challan Cum Gate Pass"
-      data={records}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={onEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Delivery Challan Cum Gate Passes found"
-      loadingMessage="Loading Delivery Challan Cum Gate Passes..."
-      enableRefresh={true}
-      onRefresh={loadRecords}
-      enableExport={true}
-      exportFileName="DeliveryChallanCumGatePasses"
-    />
+    <>
+      <CommonListViewTable
+        title="Delivery Challan Cum Gate Pass"
+        data={records}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={onEdit}
+        onDownload={handleDownloadPDF}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Delivery Challan Cum Gate Passes found"
+        loadingMessage="Loading Delivery Challan Cum Gate Passes..."
+        enableRefresh={true}
+        onRefresh={loadRecords}
+        enableExport={true}
+        exportFileName="DeliveryChallanCumGatePasses"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 
