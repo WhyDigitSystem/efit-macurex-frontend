@@ -1,56 +1,57 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import lcDespatchInstructionAPI from "../../../api/LabourCharges/lcDespatchInstructionAPI"; // adjust path
+import { useToast } from "../../Toast/ToastContext";
+
+const formatDate = (value) =>
+  value ? String(value).slice(0, 10).split("-").reverse().join("/") : "-";
 
 const LCDespatchInstructionList = ({ onAddNew, onEdit, onBack }) => {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  const loadData = async () => {
+  const { addToast } = useToast();
+
+  const loadData = useCallback(async () => {
+    const orgId = localStorage.getItem("orgId");
+    const branchId = localStorage.getItem("branchId");
+    if (!orgId || !branchId) return;
+
     setLoading(true);
-    // Dummy Data
-    const dummyData = [
-      {
-        id: 1,
-        diNo: "LCDI001",
-        plantId: "Plant 001",
-        partyName: "ABC Appliances",
-        scheduleNo: "SCH001",
-        date: "17/11/2026",
-        modeOfTransport: "Road",
-        consignee: "ABC Appliances - Bengaluru",
-        active: true,
-      },
-      {
-        id: 2,
-        diNo: "LCDI002",
-        plantId: "Plant 002",
-        partyName: "Bosch Ltd",
-        scheduleNo: "SCH002",
-        date: "17/11/2026",
-        modeOfTransport: "Rail",
-        consignee: "Bosch Ltd - Chennai",
-        active: true,
-      },
-      {
-        id: 3,
-        diNo: "LCDI003",
-        plantId: "Plant 001",
-        partyName: "XYZ Industries",
-        scheduleNo: "SCH003",
-        date: "14/11/2026",
-        modeOfTransport: "Road",
-        consignee: "XYZ Industries - Pune",
-        active: false,
-      },
-    ];
-    dummyData.sort((a, b) => b.id - a.id);
-    setData(dummyData);
-    setLoading(false);
-  };
+    try {
+      const list = await lcDespatchInstructionAPI.getLCDespatchByOrgId(
+        branchId,
+        orgId,
+      );
+
+      setData(
+        list
+          .map((item) => ({
+            id: item.id,
+            diNo: item.docId || "-",
+            plantId: item.branch?.branchName || "-",
+            partyName:
+              item.customer?.customerName || item.customer?.partyName || "-",
+            scheduleNo: item.scheduleNo || "-",
+            date: formatDate(item.docDate),
+            modeOfTransport: item.modeOfTransport || "-",
+            consignee: item.consignee || "-",
+            active: item.active === true || item.active === "Active",
+          }))
+          .sort((a, b) => b.id - a.id),
+      );
+    } catch (error) {
+      console.error("Failed to load LC Despatch Instructions:", error);
+      addToast(error.message, "error");
+      setData([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
   const handleEdit = (row) => {
     onEdit(row);
@@ -137,15 +138,15 @@ const LCDespatchInstructionList = ({ onAddNew, onEdit, onBack }) => {
       value: "active",
       label: "Active",
       field: "active",
-      filterValue: "active",
-      activeValue: "Active",
+      filterValue: true,
+      activeValue: true,
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
-      filterValue: "inactive",
-      activeValue: "Active",
+      filterValue: false,
+      activeValue: false,
     },
   ];
 

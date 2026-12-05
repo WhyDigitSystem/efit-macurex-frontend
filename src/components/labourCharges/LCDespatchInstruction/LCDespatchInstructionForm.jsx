@@ -1,5 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowLeft, Save, X, Plus, Trash2 } from "lucide-react";
+import lcDespatchInstructionAPI from "../../../api/LabourCharges/lcDespatchInstructionAPI"; // adjust path
+import branchAPI from "../../../api/branchAPI"; // adjust path
+import itemAPI from "../../../api/itemAPI"; // adjust path
+import { useToast } from "../../Toast/ToastContext";
 
 const controlClasses =
   "w-full h-[30px] px-2 rounded border text-xs leading-none transition-colors " +
@@ -86,72 +90,6 @@ const Field = ({
 const fieldGrid =
   "grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-2 items-start";
 
-// Dummy data for dropdowns
-const PLANT_OPTIONS = [
-  { value: "plant_001", label: "Plant 001" },
-  { value: "plant_002", label: "Plant 002" },
-  { value: "plant_003", label: "Plant 003" },
-];
-
-// Party master - name fills automatically on selection
-const PARTY_OPTIONS = [
-  { value: "party_001", label: "PARTY001", name: "ABC Appliances" },
-  { value: "party_002", label: "PARTY002", name: "Bosch Ltd" },
-  { value: "party_003", label: "PARTY003", name: "XYZ Industries" },
-];
-
-// Schedule master - schedule date fills automatically on selection
-const SCHEDULE_OPTIONS = [
-  { value: "sch_001", label: "SCH001", date: "2026-11-01" },
-  { value: "sch_002", label: "SCH002", date: "2026-11-05" },
-  { value: "sch_003", label: "SCH003", date: "2026-11-10" },
-];
-
-const ITEM_OPTIONS = [
-  {
-    value: "item_001",
-    label: "ITEM001",
-    description: "Housing Cover - Coated",
-    unit: "nos",
-    plannedQty: "500",
-    pendingQty: "320",
-    availableQty: "400",
-  },
-  {
-    value: "item_002",
-    label: "ITEM002",
-    description: "Bracket Assembly - Plated",
-    unit: "nos",
-    plannedQty: "1200",
-    pendingQty: "900",
-    availableQty: "1000",
-  },
-  {
-    value: "item_003",
-    label: "ITEM003",
-    description: "Base Plate - Treated",
-    unit: "nos",
-    plannedQty: "300",
-    pendingQty: "300",
-    availableQty: "150",
-  },
-  {
-    value: "item_004",
-    label: "ITEM004",
-    description: "Steel Sheet 1.2mm",
-    unit: "kg",
-    plannedQty: "800",
-    pendingQty: "450",
-    availableQty: "600",
-  },
-];
-
-const LC_PO_OPTIONS = [
-  { value: "lcpo_001", label: "LC001" },
-  { value: "lcpo_002", label: "LC002" },
-  { value: "lcpo_003", label: "LC003" },
-];
-
 const MONTH_OPTIONS = [
   "January",
   "February",
@@ -165,13 +103,7 @@ const MONTH_OPTIONS = [
   "October",
   "November",
   "December",
-].map((m) => ({ value: m.toLowerCase(), label: m }));
-
-const LOCATION_OPTIONS = [
-  { value: "loc_001", label: "Location 001" },
-  { value: "loc_002", label: "Location 002" },
-  { value: "loc_003", label: "Location 003" },
-];
+].map((m) => ({ value: m, label: m }));
 
 const PACKAGE_TYPE_OPTIONS = [
   { value: "box", label: "Box" },
@@ -187,31 +119,47 @@ const TRANSPORT_MODE_OPTIONS = [
   { value: "sea", label: "Sea" },
 ];
 
-const UNIT_LABELS = {
-  nos: "NOS",
-  kg: "KG",
-  gms: "GMS",
-  ltr: "LTR",
-  mtr: "MTR",
-};
-
 const emptyRow = () => ({
-  id: Date.now() + Math.random(),
-  itemCode: "",
+  key: Date.now() + Math.random(),
+  item: "",
+  itemLabel: "",
   itemDescription: "",
   unit: "",
+  unitLabel: "",
   pdiNo: "",
-  lcPoNo: "",
-  rowDate: "",
+  date: "",
   scheduleMonth: "",
   plannedQty: "",
   pendingQty: "",
   fromLocation: "",
+  locationLabel: "",
   availableQty: "",
   despQty: "",
   noOfPackage: "",
   packageType: "",
 });
+
+// Field names differ between masters, so take the first one that exists
+const pick = (obj, ...keys) =>
+  keys.map((k) => obj?.[k]).find((v) => v !== undefined && v !== null) ?? "";
+
+const itemCodeOf = (i) => pick(i, "itemCode", "code", "itemName");
+const itemDescOf = (i) => pick(i, "itemDesc", "itemDescription", "itemName");
+const unitNameOf = (u) => pick(u, "unitId", "unitName", "unitCode");
+const locationNameOf = (l) =>
+  [l?.locationId, l?.locationName].filter(Boolean).join(" - ");
+const customerNameOf = (c) => pick(c, "customerName");
+const customerCodeOf = (c) => pick(c, "customerCode") || customerNameOf(c);
+const isActive = (r) => r.active !== "In-Active" && r.active !== "Inactive";
+
+const toList = (res) => (Array.isArray(res) ? res : []);
+const toNumber = (v) => (v === "" || v === null ? 0 : Number(v));
+
+// Keeps the saved value selectable even if it is not in the dropdown list
+const withSaved = (options, value, label) =>
+  !value || options.some((o) => String(o.value) === String(value))
+    ? options
+    : [...options, { value, label: label || value }];
 
 const TABS = [
   { key: "despatchDetails", label: "1-LC Despatch details" },
@@ -221,25 +169,153 @@ const TABS = [
 const LCDespatchInstructionForm = ({ data, onBack }) => {
   const [activeTab, setActiveTab] = useState("despatchDetails");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
+  const { addToast } = useToast();
+
+  const orgId = Number(localStorage.getItem("orgId"));
+  const branchId = Number(localStorage.getItem("branchId"));
+  const finYear = localStorage.getItem("finYear") || "";
+  const userName = localStorage.getItem("userName") || "";
+  const editId = data?.id;
+
+  const [branches, setBranches] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [items, setItems] = useState([]);
+  const [locations, setLocations] = useState([]);
+  const [units, setUnits] = useState([]);
 
   const [form, setForm] = useState({
-    plantId: data?.plantId || "",
-    diNo: data?.diNo || "",
-    date: data?.date || "",
-    partyId: data?.partyId || "",
-    partyName: data?.partyName || "",
-    scheduleNo: data?.scheduleNo || "",
-    schDate: data?.schDate || "",
-    paymentTerms: data?.paymentTerms || "",
-    modeOfTransport: data?.modeOfTransport || "",
-    deliveryInstructions: data?.deliveryInstructions || "",
-    freight: data?.freight || "",
-    insurance: data?.insurance || "",
-    consignee: data?.consignee || "",
+    branch: branchId || "",
+    docId: "",
+    docDate: new Date().toLocaleDateString("en-CA"),
+    financialYear: finYear,
+    customer: "",
+    customerLabel: "",
+    customerName: "",
+    branchLabel: "",
+    scheduleNo: "",
+    paymentTerms: "",
+    modeOfTransport: "",
+    deliveryInstructions: "",
+    freight: "",
+    insurance: "",
+    consignee: "",
+    cancelRemarks: "",
+    active: true,
   });
 
   const [rows, setRows] = useState([emptyRow()]);
+
+  // Dropdowns
+  const load = async (request, setter, name) => {
+    try {
+      setter(toList(await request()));
+    } catch (error) {
+      console.error(`Error loading ${name}:`, error);
+      addToast(`Failed to load ${name}`, "error");
+    }
+  };
+
+  useEffect(() => {
+    load(() => branchAPI.getBranchByOrgId(orgId), setBranches, "plants");
+    load(() => itemAPI.getItems(orgId, branchId), setItems, "items");
+    load(() => lcDespatchInstructionAPI.getUnits(orgId), setUnits, "units");
+  }, [orgId, branchId]);
+
+  // Parties and locations depend on the selected plant
+  useEffect(() => {
+    setCustomers([]);
+    setLocations([]);
+    if (!form.branch) return;
+
+    load(
+      () => lcDespatchInstructionAPI.getCustomers(form.branch, orgId),
+      setCustomers,
+      "parties",
+    );
+    load(
+      () => lcDespatchInstructionAPI.getLocations(form.branch, orgId),
+      setLocations,
+      "locations",
+    );
+  }, [form.branch, orgId]);
+
+  // DI No. preview for new records
+  useEffect(() => {
+    if (editId || !finYear || !orgId) return;
+    lcDespatchInstructionAPI
+      .getLCDespatchDocId(finYear, orgId)
+      .then((docId) => setForm((prev) => ({ ...prev, docId })))
+      .catch((error) => addToast(error.message, "error"));
+  }, [editId, finYear, orgId]);
+
+  // Edit mode
+  useEffect(() => {
+    if (!editId) return;
+
+    const loadRecord = async () => {
+      setLoading(true);
+      try {
+        const vo = await lcDespatchInstructionAPI.getLCDespatchById(editId);
+        if (!vo) throw new Error("LC Despatch Instruction Not Found");
+
+        setForm({
+          branch: vo.branch?.id || "",
+          branchLabel: vo.branch?.branchName || "",
+          docId: vo.docId || "",
+          docDate: vo.docDate || "",
+          financialYear: vo.financialYear || finYear,
+          customer: vo.customer?.id || "",
+          customerLabel: customerCodeOf(vo.customer),
+          customerName: customerNameOf(vo.customer),
+          scheduleNo: vo.scheduleNo ?? "",
+          paymentTerms: vo.paymentTerms ?? "",
+          modeOfTransport: vo.modeOfTransport ?? "",
+          deliveryInstructions: vo.deliveryInstructions ?? "",
+          freight: vo.freight ?? "",
+          insurance: vo.insurance ?? "",
+          consignee: vo.consignee ?? "",
+          cancelRemarks: vo.cancelRemarks ?? "",
+          active: vo.active ?? true,
+        });
+
+        const details = vo.lcDespatchDetailsResponseDTO || [];
+        setRows(
+          details.length
+            ? details.map((d) => ({
+                ...emptyRow(),
+                item: d.item?.id || "",
+                itemLabel: itemCodeOf(d.item),
+                itemDescription: itemDescOf(d.item),
+                unit: d.unit?.id || "",
+                unitLabel: unitNameOf(d.unit),
+                pdiNo: d.pdiNo ?? "",
+                date: d.date ?? "",
+                scheduleMonth: d.scheduleMonth ?? "",
+                plannedQty: d.plannedQty ?? "",
+                pendingQty: d.pendingQty ?? "",
+                fromLocation: d.fromLocation?.id || "",
+                locationLabel: locationNameOf(d.fromLocation),
+                availableQty: d.availableQty ?? "",
+                despQty: d.despQty ?? "",
+                noOfPackage: d.noOfPackage ?? "",
+                packageType: d.packageType ?? "",
+              }))
+            : [emptyRow()],
+        );
+      } catch (error) {
+        console.error("Error loading LC Despatch Instruction:", error);
+        setLoadFailed(true);
+        addToast(error.message, "error");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadRecord();
+  }, [editId]);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -248,44 +324,72 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
       setFieldErrors((prev) => ({ ...prev, [name]: "" }));
     }
 
+    // Party and location belong to a plant, so clear them when it changes
+    if (name === "branch") {
+      setRows((prev) =>
+        prev.map((r) => ({ ...r, fromLocation: "", locationLabel: "" })),
+      );
+    }
+
     setForm((prev) => {
       const next = { ...prev, [name]: type === "checkbox" ? checked : value };
 
-      // Party selection fills name
-      if (name === "partyId") {
-        const party = PARTY_OPTIONS.find((p) => p.value === value);
-        next.partyName = party?.name || "";
+      if (name === "branch") {
+        next.customer = "";
+        next.customerLabel = "";
+        next.customerName = "";
       }
 
-      // Schedule selection fills schedule date
-      if (name === "scheduleNo") {
-        const sch = SCHEDULE_OPTIONS.find((s) => s.value === value);
-        next.schDate = sch?.date || "";
+      if (name === "customer") {
+        const customer = customers.find((c) => String(c.id) === value);
+        next.customerName = customerNameOf(customer);
+        next.customerLabel = customerCodeOf(customer);
       }
 
       return next;
     });
   };
 
-  const handleRowChange = (index, field, value) => {
-    const updatedRows = [...rows];
-    let row = { ...updatedRows[index], [field]: value };
+  const updateRow = (key, changes) =>
+    setRows((prev) =>
+      prev.map((row) => (row.key === key ? { ...row, ...changes } : row)),
+    );
 
-    // Item selection fills description, unit and quantities
-    if (field === "itemCode") {
-      const item = ITEM_OPTIONS.find((i) => i.value === value);
-      row = {
-        ...row,
-        itemDescription: item?.description || "",
-        unit: item?.unit || "",
-        plannedQty: item?.plannedQty || "",
-        pendingQty: item?.pendingQty || "",
-        availableQty: item?.availableQty || "",
+  const handleRowChange = (index, field, value) =>
+    updateRow(rows[index].key, { [field]: value });
+
+  // Item selection fills description and unit
+  const handleItemChange = async (index, value) => {
+    const { key } = rows[index];
+    const fill = (item) => {
+      const unit = [item?.primaryUnit, item?.unit, item?.uom].find(
+        (u) => u?.id,
+      );
+      return {
+        itemLabel: itemCodeOf(item),
+        itemDescription: itemDescOf(item),
+        unit: unit?.id || "",
+        unitLabel: unitNameOf(unit),
       };
-    }
+    };
 
-    updatedRows[index] = row;
-    setRows(updatedRows);
+    const listItem = items.find((i) => String(i.id) === value);
+    updateRow(key, { item: value, ...fill(listItem) });
+    if (!value) return;
+
+    try {
+      const detail = await itemAPI.getItemById(value);
+      setRows((prev) =>
+        prev.map((row) =>
+          row.key === key && row.item === value
+            ? { ...row, ...fill({ ...listItem, ...detail }) }
+            : row,
+        ),
+      );
+    } catch (error) {
+      console.error("Error loading item:", error);
+      addToast("Failed to load item details", "error");
+    }
   };
 
   const handleAddRow = () => setRows([...rows, emptyRow()]);
@@ -297,36 +401,88 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
   };
 
   const getAvailableItems = (currentIndex) => {
-    const selectedItems = rows
+    const selected = rows
       .filter((_, index) => index !== currentIndex)
-      .map((row) => row.itemCode);
-    return ITEM_OPTIONS.filter((item) => !selectedItems.includes(item.value));
+      .map((row) => String(row.item));
+    return items
+      .filter((item) => !selected.includes(String(item.id)))
+      .map((item) => ({ value: item.id, label: itemCodeOf(item) }));
   };
 
   const validate = () => {
     const errors = {};
-    if (!form.plantId) errors.plantId = "Plant ID is required";
-    if (!form.partyId) errors.partyId = "Party ID is required";
+    if (!form.branch) errors.branch = "Plant ID is required";
+    if (!form.customer) errors.customer = "Party ID is required";
     setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
+    if (Object.keys(errors).length) return false;
+
+    if (!form.financialYear) {
+      addToast("Financial year is missing", "error");
+      return false;
+    }
+    if (rows.some((r) => !r.item || !(Number(r.despQty) > 0))) {
+      setActiveTab("despatchDetails");
+      addToast("Item Code and Desp. Qty are required in every row", "error");
+      return false;
+    }
+    return true;
   };
 
   const handleSave = async () => {
     if (!validate()) return;
     setIsSubmitting(true);
 
-    const payload = { ...form, rows };
-    console.log("Saving payload:", payload);
+    const payload = {
+      ...(editId ? { id: editId } : {}),
+      active: form.active,
+      branch: Number(form.branch),
+      cancelRemarks: form.cancelRemarks,
+      consignee: form.consignee,
+      createdBy: userName,
+      customer: Number(form.customer),
+      deliveryInstructions: form.deliveryInstructions,
+      financialYear: form.financialYear,
+      freight: toNumber(form.freight),
+      insurance: toNumber(form.insurance),
+      modeOfTransport: form.modeOfTransport,
+      orgId,
+      paymentTerms: form.paymentTerms,
+      scheduleNo: form.scheduleNo,
+      lcDespatchDetailsDTO: rows.map((r) => ({
+        item: Number(r.item),
+        unit: toNumber(r.unit),
+        fromLocation: toNumber(r.fromLocation),
+        pdiNo: r.pdiNo,
+        date: r.date || null,
+        scheduleMonth: r.scheduleMonth,
+        plannedQty: toNumber(r.plannedQty),
+        pendingQty: toNumber(r.pendingQty),
+        availableQty: toNumber(r.availableQty),
+        despQty: toNumber(r.despQty),
+        noOfPackage: toNumber(r.noOfPackage),
+        packageType: r.packageType,
+      })),
+    };
 
-    setTimeout(() => {
-      alert(
-        data
-          ? "LC Despatch Instruction Updated Successfully!"
-          : "LC Despatch Instruction Saved Successfully!",
-      );
-      setIsSubmitting(false);
+    try {
+      const result =
+        await lcDespatchInstructionAPI.createUpdateLCDespatchInstruction(
+          payload,
+        );
+      addToast(result.message || "Saved successfully", "success");
       onBack();
-    }, 1000);
+    } catch (error) {
+      console.error(
+        "Error saving LC Despatch Instruction:",
+        error?.response?.data || error,
+      );
+      addToast(
+        error?.response?.data?.paramObjectsMap?.errorMessage || error.message,
+        "error",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const tabButtonClass = (key) =>
@@ -370,67 +526,68 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
           <Field
             type="select"
             label="Plant Id"
-            name="plantId"
-            value={form.plantId}
+            name="branch"
+            value={form.branch}
             onChange={handleChange}
-            error={fieldErrors.plantId}
+            error={fieldErrors.branch}
             required
-            options={PLANT_OPTIONS}
+            options={withSaved(
+              branches.map((b) => ({ value: b.id, label: b.branchName })),
+              form.branch,
+              form.branchLabel,
+            )}
           />
           <Field
             label="DI No."
-            name="diNo"
-            value={form.diNo || "Auto"}
-            onChange={handleChange}
+            name="docId"
+            value={form.docId || "Auto"}
             disabled
           />
           <Field
             type="date"
             label="Date"
-            name="date"
-            value={form.date}
-            onChange={handleChange}
+            name="docDate"
+            value={form.docDate}
+            disabled
           />
           <Field
             type="select"
             label="Party Id"
-            name="partyId"
-            value={form.partyId}
+            name="customer"
+            value={form.customer}
             onChange={handleChange}
-            error={fieldErrors.partyId}
+            error={fieldErrors.customer}
             required
-            options={PARTY_OPTIONS.map(({ value, label }) => ({
-              value,
-              label,
-            }))}
+            options={withSaved(
+              customers
+                .filter(isActive)
+                .map((c) => ({ value: c.id, label: customerCodeOf(c) })),
+              form.customer,
+              form.customerLabel,
+            )}
           />
-
           <Field
             label="Party Name"
-            name="partyName"
-            value={form.partyName}
-            onChange={handleChange}
+            name="customerName"
+            value={form.customerName}
             disabled
           />
           <Field
-            type="select"
-            label="Schdule No."
+            label="Schedule No."
             name="scheduleNo"
             value={form.scheduleNo}
             onChange={handleChange}
-            options={SCHEDULE_OPTIONS.map(({ value, label }) => ({
-              value,
-              label,
-            }))}
+            placeholder="Enter Schedule No."
           />
-          <Field
-            type="date"
-            label="Sch. Date"
-            name="schDate"
-            value={form.schDate}
-            onChange={handleChange}
-            disabled
-          />
+          <label className="flex items-center gap-2 mt-5 text-xs text-gray-700 dark:text-gray-200">
+            <input
+              type="checkbox"
+              name="active"
+              checked={form.active}
+              onChange={handleChange}
+            />
+            Active
+          </label>
         </div>
 
         {/* Tabs */}
@@ -464,7 +621,7 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
             </div>
 
             <div className="overflow-x-auto rounded-md border border-gray-200 dark:border-gray-700">
-              <table className="w-full text-xs min-w-[1900px]">
+              <table className="w-full text-xs min-w-[1750px]">
                 <thead className="bg-gray-100 dark:bg-gray-700">
                   <tr>
                     <th className="p-1 text-center w-10 dark:text-gray-200">
@@ -474,7 +631,6 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
                     <th className={`${th} min-w-[200px]`}>Item Description</th>
                     <th className={`${th} min-w-[80px]`}>Unit</th>
                     <th className={`${th} min-w-[100px]`}>PDI No</th>
-                    <th className={`${th} min-w-[110px]`}>LCPO No.</th>
                     <th className={`${th} min-w-[140px]`}>Date</th>
                     <th className={`${th} min-w-[120px]`}>Schedule Month</th>
                     <th className={`${th} min-w-[100px]`}>Planned Qty.</th>
@@ -492,7 +648,7 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
                 <tbody>
                   {rows.map((row, index) => (
                     <tr
-                      key={row.id}
+                      key={row.key}
                       className="border-t border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
                     >
                       <td className="p-1 text-center font-medium dark:text-gray-300">
@@ -500,14 +656,18 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
                       </td>
                       <td className="p-1">
                         <select
-                          value={row.itemCode}
+                          value={row.item}
                           onChange={(e) =>
-                            handleRowChange(index, "itemCode", e.target.value)
+                            handleItemChange(index, e.target.value)
                           }
                           className={`${controlClasses} h-8 text-xs w-full min-w-[120px]`}
                         >
                           <option value="">Select</option>
-                          {getAvailableItems(index).map((item) => (
+                          {withSaved(
+                            getAvailableItems(index),
+                            row.item,
+                            row.itemLabel,
+                          ).map((item) => (
                             <option key={item.value} value={item.value}>
                               {item.label}
                             </option>
@@ -523,12 +683,33 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
                         />
                       </td>
                       <td className="p-1">
-                        <input
-                          type="text"
-                          value={UNIT_LABELS[row.unit] || ""}
-                          className={`${controlClasses} h-8 text-xs w-full min-w-[70px]`}
-                          disabled
-                        />
+                        <select
+                          value={row.unit}
+                          onChange={(e) => {
+                            const unit = units.find(
+                              (u) => String(u.id) === e.target.value,
+                            );
+                            updateRow(row.key, {
+                              unit: e.target.value,
+                              unitLabel: unitNameOf(unit),
+                            });
+                          }}
+                          className={`${controlClasses} h-8 text-xs w-full min-w-[80px]`}
+                        >
+                          <option value="">Select</option>
+                          {withSaved(
+                            units.filter(isActive).map((u) => ({
+                              value: u.id,
+                              label: unitNameOf(u),
+                            })),
+                            row.unit,
+                            row.unitLabel,
+                          ).map((u) => (
+                            <option key={u.value} value={u.value}>
+                              {u.label}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td className="p-1">
                         <input
@@ -542,27 +723,11 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
                         />
                       </td>
                       <td className="p-1">
-                        <select
-                          value={row.lcPoNo}
-                          onChange={(e) =>
-                            handleRowChange(index, "lcPoNo", e.target.value)
-                          }
-                          className={`${controlClasses} h-8 text-xs w-full min-w-[100px]`}
-                        >
-                          <option value="">Select</option>
-                          {LC_PO_OPTIONS.map((p) => (
-                            <option key={p.value} value={p.value}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="p-1">
                         <input
                           type="date"
-                          value={row.rowDate}
+                          value={row.date}
                           onChange={(e) =>
-                            handleRowChange(index, "rowDate", e.target.value)
+                            handleRowChange(index, "date", e.target.value)
                           }
                           className={`${controlClasses} h-8 text-xs w-full min-w-[130px]`}
                         />
@@ -591,16 +756,20 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
                         <input
                           type="number"
                           value={row.plannedQty}
+                          onChange={(e) =>
+                            handleRowChange(index, "plannedQty", e.target.value)
+                          }
                           className={cellInput}
-                          disabled
                         />
                       </td>
                       <td className="p-1">
                         <input
                           type="number"
                           value={row.pendingQty}
+                          onChange={(e) =>
+                            handleRowChange(index, "pendingQty", e.target.value)
+                          }
                           className={cellInput}
-                          disabled
                         />
                       </td>
                       <td className="p-1">
@@ -616,7 +785,14 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
                           className={`${controlClasses} h-8 text-xs w-full min-w-[120px]`}
                         >
                           <option value="">Select</option>
-                          {LOCATION_OPTIONS.map((l) => (
+                          {withSaved(
+                            locations.filter(isActive).map((l) => ({
+                              value: l.id,
+                              label: locationNameOf(l),
+                            })),
+                            row.fromLocation,
+                            row.locationLabel,
+                          ).map((l) => (
                             <option key={l.value} value={l.value}>
                               {l.label}
                             </option>
@@ -627,8 +803,14 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
                         <input
                           type="number"
                           value={row.availableQty}
+                          onChange={(e) =>
+                            handleRowChange(
+                              index,
+                              "availableQty",
+                              e.target.value,
+                            )
+                          }
                           className={cellInput}
-                          disabled
                         />
                       </td>
                       <td className="p-1">
@@ -763,11 +945,17 @@ const LCDespatchInstructionForm = ({ data, onBack }) => {
           </button>
           <button
             onClick={handleSave}
-            disabled={isSubmitting}
+            disabled={isSubmitting || loading || loadFailed}
             className="flex items-center gap-1 px-3 py-1.5 rounded text-xs text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
           >
             <Save className="h-3 w-3" />
-            {isSubmitting ? "Saving..." : data ? "Update" : "Save"}
+            {loading
+              ? "Loading..."
+              : isSubmitting
+                ? "Saving..."
+                : data
+                  ? "Update"
+                  : "Save"}
           </button>
         </div>
       </div>
