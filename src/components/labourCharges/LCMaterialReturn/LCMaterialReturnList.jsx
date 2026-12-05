@@ -1,56 +1,58 @@
 import React, { useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import { useToast } from "../../Toast/ToastContext";
+import lcMaterialReturnAPI from "../../../api/LabourCharges/lcMaterialReturnAPI";
 
 const LCMaterialReturnList = ({ onAddNew, onEdit, onBack }) => {
+  const [orgId] = useState(Number(localStorage.getItem("orgId")) || 0);
+  const [branchId] = useState(Number(localStorage.getItem("branchId")) || 0);
+  const { addToast } = useToast();
+
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
-    // Dummy Data
-    const dummyData = [
-      {
-        id: 1,
-        docNo: "LCMR001",
-        plantId: "Plant 001",
-        customerName: "ABC Appliances",
-        invoiceNo: "LCINV001",
-        returnType: "Rejection",
-        netAmount: "5900.00",
-        date: "17/11/2026",
-        active: true,
-      },
-      {
-        id: 2,
-        docNo: "LCMR002",
-        plantId: "Plant 002",
-        customerName: "Bosch Ltd",
-        invoiceNo: "LCINV002",
-        returnType: "Excess Supply",
-        netAmount: "12980.00",
-        date: "17/11/2026",
-        active: true,
-      },
-      {
-        id: 3,
-        docNo: "LCMR003",
-        plantId: "Plant 001",
-        customerName: "XYZ Industries",
-        invoiceNo: "LCINV003",
-        returnType: "Rejection",
-        netAmount: "2360.00",
-        date: "13/11/2026",
-        active: false,
-      },
-    ];
-    dummyData.sort((a, b) => b.id - a.id);
-    setData(dummyData);
-    setLoading(false);
+    try {
+      const list = await lcMaterialReturnAPI.getLCMaterialReturnByOrgId(
+        branchId,
+        orgId,
+      );
+
+      const mapped = (list || [])
+        .map((item) => ({
+          id: item.id,
+          docNo: item.docId || "",
+          plantId:
+            item.branch?.branchName || item.branch?.branchCode || "",
+          customerName:
+            item.customer?.customerName || item.customer?.customerCode || "",
+          invoiceNo: item.invoiceNo || "",
+          returnType: item.returnType || "",
+          netAmount:
+            item.netAmount != null ? Number(item.netAmount).toFixed(2) : "",
+          date: item.docDate || "",
+          active: item.active === true,
+          raw: item,
+        }))
+        .sort((a, b) => (b.id || 0) - (a.id || 0));
+
+      setData(mapped);
+    } catch (error) {
+      console.error("Failed to load LC Material Return records:", error);
+      setData([]);
+      addToast("Failed to load LC Material Return records", "error");
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    loadData();
-  }, []);
+    if (orgId && branchId) {
+      loadData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, branchId]);
 
   const handleEdit = (row) => {
     onEdit(row);
@@ -64,7 +66,7 @@ const LCMaterialReturnList = ({ onAddNew, onEdit, onBack }) => {
       type: "text",
       noWrap: true,
     },
-    { key: "plantId", label: "Plant ID", accessor: "plantId", type: "text" },
+    { key: "plantId", label: "Branch", accessor: "plantId", type: "text" },
     {
       key: "customerName",
       label: "Customer Name",
@@ -94,7 +96,7 @@ const LCMaterialReturnList = ({ onAddNew, onEdit, onBack }) => {
       key: "date",
       label: "Date",
       accessor: "date",
-      type: "text",
+      type: "date",
       noWrap: true,
     },
     {
@@ -139,14 +141,14 @@ const LCMaterialReturnList = ({ onAddNew, onEdit, onBack }) => {
       label: "Active",
       field: "active",
       filterValue: "active",
-      activeValue: "Active",
+      activeValue: true,
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
       filterValue: "inactive",
-      activeValue: "Active",
+      activeValue: true,
     },
   ];
 
