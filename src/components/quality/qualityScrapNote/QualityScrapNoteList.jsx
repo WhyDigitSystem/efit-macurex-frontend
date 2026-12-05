@@ -1,11 +1,15 @@
+// QualityScrapNoteList.jsx
 import { useCallback, useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
 import qualityScrapNoteAPI from "../../../api/quality/qualityScrapNoteAPI";
 import { toast } from "../../../utils/toast";
+import PDFPreviewModal from "../../../utils/PDFPreviewModal";
+import generateQualityScrapNotePDF from "./QualityScrapNotePDF";
 
 const QualityScrapNoteList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   const ORG_ID = localStorage.getItem("orgId");
   const BRANCH_ID = localStorage.getItem("branchId");
@@ -17,7 +21,6 @@ const QualityScrapNoteList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
         ORG_ID,
         BRANCH_ID,
       );
-      // sort a copy, newest first
       const sorted = [...data].sort((a, b) => (b.id || 0) - (a.id || 0));
       setRecords(sorted);
     } catch (error) {
@@ -32,6 +35,72 @@ const QualityScrapNoteList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
   useEffect(() => {
     loadRecords();
   }, [loadRecords, refreshTrigger]);
+
+  const safeStr = (v) => {
+    if (v === undefined || v === null) return "";
+    const s = String(v).trim();
+    return s.length === 0 ? "" : s;
+  };
+
+  const handleDownloadPDF = (row) => {
+    try {
+      const raw = row || {};
+
+      const details = (
+        raw.qualityScrapNoteDetailsResponseDTO || []
+      ).map((d) => ({
+        item: {
+          itemCode: safeStr(d.item?.itemCode),
+          itemDescription: safeStr(d.item?.itemDescription),
+          unit: {
+            unitId: safeStr(d.item?.unit?.unitId),
+            unitDescription: safeStr(d.item?.unit?.unitDescription),
+          },
+        },
+        stock: Number(d.stock) || 0,
+        quantity: Number(d.quantity) || 0,
+        rate: Number(d.rate) || 0,
+        value: Number(d.value) || 0,
+      }));
+
+      const result = generateQualityScrapNotePDF({
+        company: {
+          name: raw.branch?.branchName || "Company Name",
+        },
+        scrapNote: {
+          docId: safeStr(raw.docId),
+          header: {
+            docId: safeStr(raw.docId),
+            docDate: raw.docDate || "",
+            plant: safeStr(raw.branch?.branchName || raw.branch?.branchCode),
+            department: safeStr(
+              raw.department?.departmentName || raw.department?.departmentCode
+            ),
+            belongsTo: safeStr(raw.belongsTo?.description),
+            time: safeStr(raw.time),
+            fromLocation: safeStr(raw.fromLocation?.locationName),
+            toLocation: safeStr(raw.toLocation?.locationName),
+            financialYear: safeStr(raw.financialYear),
+            preparedBy: safeStr(raw.preparedBy?.employeeName),
+            authorizedBy: safeStr(raw.authorizedBy?.employeeName),
+            qualityApproval: safeStr(raw.qualityApproval),
+            narration: safeStr(raw.narration),
+            active: raw.active === "Active" || raw.active === true ? "Active" : "Inactive",
+          },
+          details,
+        },
+      });
+
+      if (result?.blobUrl) {
+        setPdfPreview(result);
+      } else {
+        toast.error("Failed to generate PDF preview");
+      }
+    } catch (error) {
+      console.error("PDF generation failed:", error);
+      toast.error("Failed to generate PDF: " + error.message);
+    }
+  };
 
   const columns = [
     {
@@ -137,28 +206,42 @@ const QualityScrapNoteList = ({ onAddNew, onEdit, onBack, refreshTrigger }) => {
   ];
 
   return (
-    <CommonListViewTable
-      title="Quality Scrap Note"
-      data={records}
-      loading={loading}
-      columns={columns}
-      searchFields={searchFields}
-      filterOptions={filterOptions}
-      defaultFilter="all"
-      onBack={onBack}
-      onAddNew={onAddNew}
-      onEdit={onEdit}
-      onView={false}
-      showSerialNumber={true}
-      itemsPerPageOptions={[5, 10, 20, 50, 100]}
-      defaultItemsPerPage={10}
-      emptyMessage="No Quality Scrap Notes found"
-      loadingMessage="Loading Quality Scrap Notes..."
-      enableRefresh={true}
-      onRefresh={loadRecords}
-      enableExport={true}
-      exportFileName="QualityScrapNotes"
-    />
+    <>
+      <CommonListViewTable
+        title="Quality Scrap Note"
+        data={records}
+        loading={loading}
+        columns={columns}
+        searchFields={searchFields}
+        filterOptions={filterOptions}
+        defaultFilter="all"
+        onBack={onBack}
+        onAddNew={onAddNew}
+        onEdit={onEdit}
+        onDownload={handleDownloadPDF}
+        onView={false}
+        showSerialNumber={true}
+        itemsPerPageOptions={[5, 10, 20, 50, 100]}
+        defaultItemsPerPage={10}
+        emptyMessage="No Quality Scrap Notes found"
+        loadingMessage="Loading Quality Scrap Notes..."
+        enableRefresh={true}
+        onRefresh={loadRecords}
+        enableExport={true}
+        exportFileName="QualityScrapNotes"
+      />
+
+      {pdfPreview && (
+        <PDFPreviewModal
+          blobUrl={pdfPreview.blobUrl}
+          fileName={pdfPreview.fileName}
+          onClose={() => {
+            if (pdfPreview.blobUrl) URL.revokeObjectURL(pdfPreview.blobUrl);
+            setPdfPreview(null);
+          }}
+        />
+      )}
+    </>
   );
 };
 

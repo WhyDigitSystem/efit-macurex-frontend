@@ -23,8 +23,9 @@ const PreDeliveryInspectionReportList = ({
           ORG_ID,
           BRANCH_ID,
         );
-      data.sort((a, b) => (b.id || 0) - (a.id || 0));
-      setRecords(data);
+      const list = Array.isArray(data) ? data : [];
+      list.sort((a, b) => (b.id || 0) - (a.id || 0));
+      setRecords(list);
     } catch (error) {
       console.error("Failed to load pre-delivery inspection reports:", error);
       setRecords([]);
@@ -40,32 +41,54 @@ const PreDeliveryInspectionReportList = ({
 
   const columns = [
     {
+      key: "docId",
+      label: "Inspection No",
+      accessor: (row) => row.docId || row.inspectionNo || "-",
+      type: "text",
+      noWrap: true,
+    },
+    {
       key: "transferSlipNo",
       label: "Transfer Slip No",
-      accessor: (row) => row.transferSlipNo,
+      accessor: (row) => row.transferSlipNo || "-",
+      type: "text",
+      noWrap: true,
+    },
+    {
+      key: "transferSlipDate",
+      label: "Transfer Slip Date",
+      accessor: (row) => row.transferSlipDate || "-",
       type: "text",
       noWrap: true,
     },
     {
       key: "date",
       label: "Date",
-      accessor: (row) => row.date,
+      accessor: (row) => row.date || "-",
       type: "text",
+      noWrap: true,
     },
     {
       key: "plantId",
-      label: "Plant",
-      accessor: (row) =>
-        typeof row.plantId === "object"
-          ? row.plantId.branchName || row.plantId.id
-          : row.plantName || row.plantId,
+      label: "Plant / Branch",
+      accessor: (row) => {
+        if (row.branch && typeof row.branch === "object") {
+          return row.branch.branchName || row.branch.branchCode || row.branch.id;
+        }
+        if (row.plantId && typeof row.plantId === "object") {
+          return row.plantId.branchName || row.plantId.plantName || row.plantId.id;
+        }
+        return row.plantName || row.plantId || "-";
+      },
       type: "text",
+      noWrap: true,
     },
     {
       key: "belongsTo",
       label: "Belongs To",
-      accessor: (row) => row.belongsTo,
+      accessor: (row) => row.belongsTo || "-",
       type: "text",
+      noWrap: true,
     },
     {
       key: "itemCode",
@@ -73,16 +96,17 @@ const PreDeliveryInspectionReportList = ({
       accessor: (row) =>
         typeof row.itemCode === "object"
           ? row.itemCode.itemCode || row.itemCode.id
-          : row.itemCode,
+          : row.itemCode || "-",
       type: "text",
+      noWrap: true,
     },
     {
       key: "itemDescription",
       label: "Item Description",
       accessor: (row) =>
-        typeof row.itemDescription === "object"
-          ? row.itemDescription.itemDescription
-          : row.itemDescription,
+        typeof row.itemCode === "object"
+          ? row.itemCode.itemDescription || row.itemDescription || "-"
+          : row.itemDescription || "-",
       type: "text",
     },
     {
@@ -91,28 +115,44 @@ const PreDeliveryInspectionReportList = ({
       accessor: (row) =>
         typeof row.customerCode === "object"
           ? row.customerCode.customerCode || row.customerCode.id
-          : row.customerCode,
+          : row.customerCode || "-",
       type: "text",
+      noWrap: true,
     },
     {
       key: "customerName",
       label: "Customer Name",
       accessor: (row) =>
         typeof row.customerCode === "object"
-          ? row.customerCode.customerName
-          : row.customerName,
+          ? row.customerCode.customerName || row.customerName
+          : row.customerName || "-",
       type: "text",
     },
     {
       key: "producedQty",
       label: "Produced Qty",
-      accessor: (row) => row.producedQty,
+      accessor: (row) => row.producedQty ?? "-",
       type: "text",
+      noWrap: true,
+    },
+    {
+      key: "qtyInspected",
+      label: "Qty Inspected",
+      accessor: (row) => row.qtyInspected ?? "-",
+      type: "text",
+      noWrap: true,
+    },
+    {
+      key: "qtyPassed",
+      label: "Qty Passed",
+      accessor: (row) => row.qtyPassed ?? "-",
+      type: "text",
+      noWrap: true,
     },
     {
       key: "active",
       label: "Status",
-      accessor: "active",
+      accessor: (row) => row.active || "Inactive",
       type: "status",
       statusVariants: {
         Active: {
@@ -137,21 +177,27 @@ const PreDeliveryInspectionReportList = ({
   ];
 
   const searchFields = [
+    "docId",
     "transferSlipNo",
+    "transferSlipDate",
     "date",
-    "plantId",
-    "plantId.branchName",
-    "plantName",
     "belongsTo",
+    "branch.branchName",
+    "branch.branchCode",
+    "plantName",
     "itemCode",
     "itemCode.itemCode",
+    "itemCode.itemDescription",
     "itemDescription",
-    "itemDescription.itemDescription",
     "customerCode",
     "customerCode.customerCode",
+    "customerCode.customerName",
     "customerName",
     "producedQty",
-    "productionScheduleOrderNo",
+    "qtyInspected",
+    "qtyPassed",
+    "prodSchOrdNo",
+    "initialPlanNo",
   ];
 
   const filterOptions = [
