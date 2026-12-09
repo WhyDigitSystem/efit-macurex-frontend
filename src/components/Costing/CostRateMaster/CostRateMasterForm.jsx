@@ -1,66 +1,29 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowLeft, Save, X } from "lucide-react";
 
-const controlClasses =
-  "w-full h-[30px] px-2 rounded border text-xs leading-none transition-colors " +
+import costRateMasterAPI, {
+  getCurrentFinancialYear,
+} from "../../../api/costRateMasterAPI";
+
+/* ---------------- STYLES ---------------- */
+
+const inputClass =
+  "w-full h-[30px] px-2 rounded border text-xs " +
   "bg-white dark:bg-gray-900 " +
   "border-gray-300 dark:border-gray-600 " +
   "text-gray-900 dark:text-gray-100 " +
-  "placeholder-gray-400 dark:placeholder-gray-500 " +
-  "focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 " +
-  "dark:focus:ring-blue-400 dark:focus:border-blue-400 " +
-  "disabled:bg-gray-100 dark:disabled:bg-gray-800 disabled:cursor-not-allowed";
+  "focus:outline-none focus:ring-1 focus:ring-blue-500 " +
+  "disabled:bg-gray-100 dark:disabled:bg-gray-800";
 
-const labelClasses =
-  "block text-[11px] text-gray-500 dark:text-gray-400 mb-0.5";
+const labelClass = "block text-[11px] text-gray-500 dark:text-gray-400 mb-0.5";
 
-const Field = ({
-  label,
-  name,
-  value,
-  onChange,
-  error,
-  required,
-  type = "text",
-  className = "",
-  placeholder = "",
-  disabled = false,
-  step,
-  min,
-}) => (
-  <div className={`w-full ${className}`}>
-    <label className={labelClasses}>
-      {label}
-      {required && <span className="text-red-500"> *</span>}
-    </label>
-    <input
-      type={type}
-      name={name}
-      value={value}
-      onChange={onChange}
-      className={`${controlClasses} ${error ? "border-red-500" : ""}`}
-      placeholder={placeholder}
-      disabled={disabled}
-      step={step}
-      min={min}
-    />
-    {error && (
-      <p className="text-[11px] text-red-500 dark:text-red-400 mt-0.5">
-        {error}
-      </p>
-    )}
-  </div>
-);
+/* ---------------- RATE FIELDS ---------------- */
 
-const fieldGrid =
-  "grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-2 items-start";
-
-// All numeric rate fields, rendered in this order
 const RATE_FIELDS = [
   { name: "adminOverHead", label: "Admin Over Head" },
   { name: "buildingDepreciationRate", label: "Building Depreciation Rate" },
   { name: "commissionPercentage", label: "Commission Percentage" },
-  { name: "costOfEnergyPerHour", label: "Cost of Energy/Hour" },
+  { name: "costOfEnergyPerHour", label: "Cost of Energy / Hour" },
   {
     name: "directSpecialManufacturingCost",
     label: "Direct Special Manufacturing Cost",
@@ -75,82 +38,214 @@ const RATE_FIELDS = [
   { name: "insuranceRate", label: "Insurance Rate" },
 ];
 
-const CostRateMasterForm = ({ data, onBack }) => {
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState({});
+/* ---------------- HELPERS ---------------- */
 
-  const [form, setForm] = useState({
-    costDescription: data?.costDescription || "",
-    docId: data?.docId || "",
-    date: data?.date || "",
-    ...Object.fromEntries(
-      RATE_FIELDS.map((f) => [f.name, data?.[f.name] || ""]),
-    ),
-  });
+const today = () => new Date().toLocaleDateString("en-CA"); // yyyy-MM-dd, local
+
+// <input type="date"> needs yyyy-MM-dd
+const toInputDate = (value) => {
+  if (!value) return "";
+  const text = String(value);
+  const dmy = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
+  return dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : text.substring(0, 10);
+};
+
+const getInitialForm = (data) => ({
+  id: data?.id || 0,
+  costDescription: data?.costDescription || "",
+  docId: data?.docId || "",
+  date: data?.id ? toInputDate(data.date) : today(),
+  financialYear: data?.financialYear || "",
+  active: data?.active ?? true,
+  ...Object.fromEntries(
+    RATE_FIELDS.map((field) => [field.name, data?.[field.name] ?? ""]),
+  ),
+});
+
+/* ---------------- FIELD COMPONENT ---------------- */
+
+const Field = ({ label, error, required = false, value, ...props }) => (
+  <div className="w-full">
+    <label className={labelClass}>
+      {label}
+      {required && <span className="text-red-500"> *</span>}
+    </label>
+
+    <input
+      {...props}
+      value={value ?? ""}
+      className={`${inputClass} ${error ? "border-red-500" : ""}`}
+    />
+
+    {error && <p className="text-[11px] text-red-500 mt-0.5">{error}</p>}
+  </div>
+);
+
+/* ---------------- MAIN COMPONENT ---------------- */
+
+const CostRateMasterForm = ({ data, onBack }) => {
+  const isEdit = Boolean(data); // a row was passed in
+
+  const [form, setForm] = useState(() => getInitialForm(data));
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  /* ---------------- FETCH RECORD / DOC ID ---------------- */
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const initializeForm = async () => {
+      setLoading(true);
+
+      try {
+        if (isEdit) {
+          if (!data.id) return; // keep the row values already shown
+
+          const record = await costRateMasterAPI.getCostRateMasterById(data.id);
+
+          if (!cancelled) setForm(getInitialForm(record));
+        } else {
+          const docId = await costRateMasterAPI.getCostRateMasterDocId(
+            getCurrentFinancialYear(),
+            localStorage.getItem("orgId"),
+          );
+
+          if (!cancelled) setForm((prev) => ({ ...prev, docId }));
+        }
+      } catch (error) {
+        console.error("Error initializing Cost Rate Master:", error);
+
+        if (!cancelled) {
+          alert(
+            error?.response?.data?.message ||
+              error?.message ||
+              "Unable to load Cost Rate Master",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    initializeForm();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [data?.id, isEdit]);
+
+  /* ---------------- HANDLE CHANGE ---------------- */
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
-
-    if (fieldErrors[name]) {
-      setFieldErrors((prev) => ({ ...prev, [name]: "" }));
-    }
 
     setForm((prev) => ({
       ...prev,
       [name]: type === "checkbox" ? checked : value,
     }));
+
+    setFieldErrors((prev) => ({ ...prev, [name]: "" }));
   };
+
+  /* ---------------- VALIDATION ---------------- */
 
   const validate = () => {
     const errors = {};
-    if (!form.costDescription.trim())
+
+    if (!form.costDescription.trim()) {
       errors.costDescription = "Cost Description is required";
-    RATE_FIELDS.forEach((f) => {
-      if (form[f.name] !== "" && parseFloat(form[f.name]) < 0) {
-        errors[f.name] = "Value cannot be negative";
+    }
+
+    RATE_FIELDS.forEach(({ name }) => {
+      const value = form[name];
+
+      if (value !== "" && !(Number(value) >= 0)) {
+        errors[name] = "Enter a valid non-negative number";
       }
     });
+
     setFieldErrors(errors);
+
     return Object.keys(errors).length === 0;
   };
 
+  /* ---------------- SAVE / UPDATE ---------------- */
+
   const handleSave = async () => {
     if (!validate()) return;
+
+    // Never save an edit without id: it would create a duplicate
+    if (isEdit && !data.id) {
+      console.log("Row without id:", data);
+      alert("This record has no id, so it cannot be updated.");
+      return;
+    }
+
+    const orgId = localStorage.getItem("orgId");
+
+    if (!Number(orgId)) {
+      alert("Invalid Organization ID");
+      return;
+    }
+
     setIsSubmitting(true);
 
-    const payload = { ...form };
-    console.log("Saving payload:", payload);
-
-    setTimeout(() => {
-      alert(
-        data
-          ? "Cost Rate Master Updated Successfully!"
-          : "Cost Rate Master Saved Successfully!",
+    try {
+      // Update takes the id from the row being edited; create has none
+      await costRateMasterAPI.createUpdateCostRateMaster(
+        { ...form, id: data?.id },
+        {
+          orgId,
+          createdBy: localStorage.getItem("userName") || "",
+          financialYear: form.financialYear || getCurrentFinancialYear(),
+        },
       );
-      setIsSubmitting(false);
+
+      alert(
+        isEdit
+          ? "Cost Rate Master Updated Successfully!"
+          : "Cost Rate Master Created Successfully!",
+      );
+
       onBack();
-    }, 1000);
+    } catch (error) {
+      alert(
+        error?.response?.data?.paramObjectsMap?.errorMessage ||
+          error?.response?.data?.errors?.[0]?.shortMessage ||
+          error?.response?.data?.message ||
+          error?.message ||
+          "Something went wrong while saving",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
+
+  /* ---------------- UI ---------------- */
 
   return (
     <div className="p-2 max-w-7xl">
-      {/* Header */}
+      {/* HEADER */}
       <div className="flex items-center gap-2 mb-3">
         <button
+          type="button"
           onClick={onBack}
-          className="p-1 rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-white transition-colors"
+          disabled={isSubmitting}
+          className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
         >
-          <ArrowLeft className="h-4 w-4" />
+          <ArrowLeft className="h-4 w-4 text-gray-600 dark:text-gray-300" />
         </button>
+
         <h2 className="text-base font-semibold text-gray-900 dark:text-white">
-          {data ? "Edit Cost Rate Master" : "Add Cost Rate Master"}
+          {isEdit ? "Edit Cost Rate Master" : "Add Cost Rate Master"}
         </h2>
       </div>
 
-      {/* Card */}
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-3">
-        {/* Form Fields */}
-        <div className={fieldGrid}>
+      {/* FORM CARD */}
+      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-2">
           <Field
             label="Cost Description"
             name="costDescription"
@@ -158,56 +253,77 @@ const CostRateMasterForm = ({ data, onBack }) => {
             onChange={handleChange}
             error={fieldErrors.costDescription}
             required
-            placeholder="Enter Cost Description"
           />
+
+          <Field label="Document ID" name="docId" value={form.docId} disabled />
+
           <Field
-            label="DocId"
-            name="docId"
-            value={form.docId || "Auto"}
-            onChange={handleChange}
-            disabled
-          />
-          <Field
-            type="date"
             label="Date"
             name="date"
+            type="date"
             value={form.date}
-            onChange={handleChange}
+            disabled
           />
 
-          {RATE_FIELDS.map((f) => (
+          {RATE_FIELDS.map((field) => (
             <Field
-              key={f.name}
+              key={field.name}
+              label={field.label}
+              name={field.name}
               type="number"
-              label={f.label}
-              name={f.name}
-              value={form[f.name]}
+              value={form[field.name]}
               onChange={handleChange}
-              error={fieldErrors[f.name]}
-              placeholder="0.00"
-              step="0.01"
+              error={fieldErrors[field.name]}
               min="0"
+              step="0.01"
             />
           ))}
+
+          {/* ACTIVE */}
+          <div>
+            <label className={labelClass}>Active</label>
+
+            <label
+              className={`${inputClass} flex items-center gap-2 cursor-pointer`}
+            >
+              <input
+                type="checkbox"
+                name="active"
+                checked={Boolean(form.active)}
+                onChange={handleChange}
+                className="accent-blue-600"
+              />
+              <span>Active</span>
+            </label>
+          </div>
         </div>
 
-        {/* Buttons */}
-        <div className="flex justify-end gap-2 pt-3 border-t border-gray-200 dark:border-gray-700">
+        {/* ACTION BUTTONS */}
+        <div className="flex justify-end gap-2 mt-4 pt-3 border-t border-gray-200 dark:border-gray-700">
           <button
+            type="button"
             onClick={onBack}
             disabled={isSubmitting}
-            className="flex items-center gap-1 px-3 py-1.5 rounded text-xs border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            className="flex items-center gap-1 px-3 py-1.5 rounded text-xs border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
           >
-            <X className="h-3 w-3" />
+            <X className="w-3 h-3" />
             Cancel
           </button>
+
           <button
+            type="button"
             onClick={handleSave}
-            disabled={isSubmitting}
-            className="flex items-center gap-1 px-3 py-1.5 rounded text-xs text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            disabled={isSubmitting || loading}
+            className="flex items-center gap-1 px-3 py-1.5 rounded text-xs bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
           >
-            <Save className="h-3 w-3" />
-            {isSubmitting ? "Saving..." : data ? "Update" : "Save"}
+            <Save className="w-3 h-3" />
+            {loading
+              ? "Loading..."
+              : isSubmitting
+                ? "Saving..."
+                : isEdit
+                  ? "Update"
+                  : "Save"}
           </button>
         </div>
       </div>
