@@ -1,78 +1,199 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import locationCostMasterAPI from "../../../api/locationCostMasterAPI"; // adjust path
+import { useToast } from "../../Toast/ToastContext";
+
+// Picks the list out of the response whatever the VO key is called
+const extractList = (response) => {
+  const map =
+    response?.paramObjectsMap || response?.data?.paramObjectsMap || {};
+
+  const preferred =
+    map.locationCostMasterVO ||
+    map.locationCostMasterVOs ||
+    map.locationCostMaster;
+
+  if (Array.isArray(preferred)) return preferred;
+
+  const firstArray = Object.values(map).find((v) => Array.isArray(v));
+  if (firstArray) return firstArray;
+
+  return Array.isArray(response) ? response : [];
+};
+
+const formatDate = (value) => {
+  if (!value) return "-";
+  try {
+    const d = new Date(value);
+    if (isNaN(d.getTime())) return value;
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const yyyy = d.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  } catch {
+    return value;
+  }
+};
+
+const money = (v) => Number(v || 0).toFixed(2);
+
+const isApproved = (v) =>
+  ["yes", "y", "true", "approved"].includes(String(v ?? "").toLowerCase());
 
 const LocationCostMasterList = ({ onAddNew, onEdit, onBack }) => {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const { addToast } = useToast();
 
-  const loadData = async () => {
+  const [orgId] = useState(localStorage.getItem("orgId"));
+  const [branchId] = useState(localStorage.getItem("branchId"));
+
+  const loadData = useCallback(async () => {
+    if (!orgId) {
+      setData([]);
+      return;
+    }
+
     setLoading(true);
-    // Dummy Data
-    const dummyData = [
-      {
-        id: 1,
-        locationCostId: "LC001",
-        plantId: "Plant 001",
-        location: "Location 001",
-        date: "19/11/2026",
-        totalBuildingCost: "25000000.00",
-        totalDepreciationForLocation: "62500.00",
-        noOfMachines: "12",
-        status: "Pending",
-      },
-      {
-        id: 2,
-        locationCostId: "LC002",
-        plantId: "Plant 001",
-        location: "Location 002",
-        date: "19/11/2026",
-        totalBuildingCost: "25000000.00",
-        totalDepreciationForLocation: "93750.00",
-        noOfMachines: "18",
-        status: "Approved",
-      },
-      {
-        id: 3,
-        locationCostId: "LC003",
-        plantId: "Plant 002",
-        location: "Location 003",
-        date: "05/11/2026",
-        totalBuildingCost: "18000000.00",
-        totalDepreciationForLocation: "45000.00",
-        noOfMachines: "8",
-        status: "Approved",
-      },
-    ];
-    dummyData.sort((a, b) => b.id - a.id);
-    setData(dummyData);
-    setLoading(false);
-  };
+    try {
+      // API signature is (branch, orgId)
+      const response = await locationCostMasterAPI.getLocationCostMasterByOrgId(
+        branchId,
+        orgId,
+      );
+
+      // Backend answers status:false + "Not Found" when there are no records yet.
+      // Treat that as an empty list, not as an error.
+      const notFound = String(
+        response?.paramObjectsMap?.errorMessage || "",
+      ).toLowerCase();
+
+      if (response?.status === false && notFound.includes("not found")) {
+        setData([]);
+        return;
+      }
+
+      if (response?.status === false) {
+        throw new Error(
+          response?.paramObjectsMap?.message || "Failed to load records",
+        );
+      }
+
+      // lookups so ids/codes turn into readable names
+      const locationMap = {}; // id or code -> "LOC1001 - Bengaluru"
+      const plantMap = {}; // id or code -> branch name
+
+      try {
+        const locs = await locationCostMasterAPI.getLocationByOrgId(
+          branchId,
+          orgId,
+        );
+        locs.forEach((l) => {
+          const label = `${l.locationId || ""}${
+            l.locationId && l.locationName ? " - " : ""
+          }${l.locationName || ""}`;
+          locationMap[String(l.id)] = label;
+          if (l.locationId) locationMap[String(l.locationId)] = label;
+        });
+      } catch (e) {
+        console.error("Failed to load Locations:", e);
+      }
+
+      try {
+        const branches = await locationCostMasterAPI.getBranchByOrgId(orgId);
+        branches.forEach((b) => {
+          const label = b.branchName || b.branchCode || "-";
+          plantMap[String(b.id)] = label;
+          if (b.branchCode) plantMap[String(b.branchCode)] = label;
+        });
+      } catch (e) {
+        console.error("Failed to load Plants:", e);
+      }
+
+      const list = extractList(response);
+
+      const mapped = (list || []).map((item) => {
+        const approved = isApproved(item.approved);
+
+        // location may come back as an id, a code or an object
+        const loc = item.location;
+        const locObj = loc && typeof loc === "object" ? loc : null;
+
+        const locationLabel =
+          [locObj?.id, locObj ? null : loc, item.locationId]
+            .map((k) => locationMap[String(k)])
+            .find(Boolean) ||
+          item.locationName ||
+          locObj?.locationName ||
+          "-";
+
+        // plant (branch) may come back as an id, a code or an object
+        const br = item.branch;
+        const brObj = br && typeof br === "object" ? br : null;
+
+        const plantLabel =
+          [brObj?.id, brObj ? null : br, item.branchId, item.branchCode]
+            .map((k) => plantMap[String(k)])
+            .find(Boolean) ||
+          item.branchName ||
+          brObj?.branchName ||
+          item.branchCode ||
+          "-";
+
+        return {
+          id: item.id,
+          locationCostId: item.docId || "-",
+          plantId: plantLabel,
+          location: locationLabel,
+          date: formatDate(item.docDate),
+          totalBuildingCost: money(item.totalBuildingCost),
+          totalDepreciationForLocation: money(
+            item.totalDepreciationForLocation,
+          ),
+          noOfMachines: Number(item.noOfMachineInLocation || 0),
+          createdBy: item.createdBy || "-",
+          financialYear: item.financialYear || "",
+          status: approved ? "Approved" : "Pending",
+          _raw: item,
+        };
+      });
+
+      mapped.sort((a, b) => Number(b.id) - Number(a.id));
+      setData(mapped);
+    } catch (err) {
+      console.error("Failed to load Location Cost Masters:", err);
+      addToast("Failed to load Location Cost Masters", "error");
+      setData([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [orgId, branchId, addToast]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
   const handleEdit = (row) => {
-    onEdit(row);
+    onEdit?.(row._raw || row);
   };
 
   const columns = [
-    {
-      key: "locationCostId",
-      label: "Location Cost Id",
-      accessor: "locationCostId",
-      type: "text",
-      noWrap: true,
-    },
+    // {
+    //   key: "locationCostId",
+    //   label: "Location Cost Id",
+    //   accessor: "locationCostId",
+    //   type: "text",
+    //   noWrap: true,
+    // },
     { key: "plantId", label: "Plant Id", accessor: "plantId", type: "text" },
     { key: "location", label: "Location", accessor: "location", type: "text" },
-    {
-      key: "date",
-      label: "Date",
-      accessor: "date",
-      type: "text",
-      noWrap: true,
-    },
+    // {
+    //   key: "date",
+    //   label: "Date",
+    //   accessor: "date",
+    //   type: "text",
+    //   noWrap: true,
+    // },
     {
       key: "totalBuildingCost",
       label: "Total Building Cost",
@@ -121,7 +242,13 @@ const LocationCostMasterList = ({ onAddNew, onEdit, onBack }) => {
     },
   ];
 
-  const searchFields = ["locationCostId", "plantId", "location"];
+  const searchFields = [
+    "locationCostId",
+    "plantId",
+    "location",
+    "createdBy",
+    "financialYear",
+  ];
 
   const filterOptions = [
     { value: "all", label: "All", field: null },

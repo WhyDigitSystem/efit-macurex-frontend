@@ -1,5 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowLeft, Save, X, Plus, Trash2 } from "lucide-react";
+import workingDaysCalculationAPI from "../../../api/workingDaysCalculationAPI"; // adjust path
+import { useToast } from "../../Toast/ToastContext";
 
 const controlClasses =
   "w-full h-[30px] px-2 rounded border text-xs leading-none transition-colors " +
@@ -86,21 +88,22 @@ const Field = ({
 const fieldGrid =
   "grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-2 items-start";
 
-// Dummy data for dropdowns - current year +/- 5
+// Year dropdown - current year +/- 5
 const CURRENT_YEAR = new Date().getFullYear();
-const YEAR_OPTIONS = Array.from({ length: 11 }, (_, i) => {
+const BASE_YEAR_OPTIONS = Array.from({ length: 11 }, (_, i) => {
   const y = String(CURRENT_YEAR - 5 + i);
   return { value: y, label: y };
 });
 
+// value === label, because the backend stores the holiday as a plain string
 const HOLIDAY_TYPE_OPTIONS = [
-  { value: "sundays", label: "Sundays" },
-  { value: "saturdays", label: "Saturdays" },
-  { value: "national", label: "National Holidays" },
-  { value: "festival", label: "Festival Holidays" },
-  { value: "company", label: "Company Holidays" },
-  { value: "other", label: "Other" },
-];
+  "Sundays",
+  "Saturdays",
+  "National Holidays",
+  "Festival Holidays",
+  "Company Holidays",
+  "Other",
+].map((t) => ({ value: t, label: t }));
 
 const emptyRow = () => ({
   id: Date.now() + Math.random(),
@@ -116,16 +119,116 @@ const TABS = [
   { key: "workingDays", label: "2- Working Days" },
 ];
 
+// Pulls the record + its detail rows out of getWorkingDaysCalculationById
+const parseRecord = (response) => {
+  const map =
+    response?.paramObjectsMap || response?.data?.paramObjectsMap || {};
+
+  let record =
+    map.workingDaysCalculationVO ||
+    map.workingDaysCalculationVOs ||
+    map.workingDaysCalculation ||
+    Object.values(map).find((v) => v && typeof v === "object");
+
+  if (Array.isArray(record)) record = record[0];
+
+  return record || null;
+};
+
 const WorkingDaysCalculationForm = ({ data, onBack }) => {
+  const { addToast } = useToast();
+
+  const [orgId] = useState(localStorage.getItem("orgId"));
+  const [branchId] = useState(localStorage.getItem("branchId"));
+  // adjust these two keys to whatever your login stores
+  const [userName] = useState(localStorage.getItem("userName") || "");
+  const [financialYear] = useState(localStorage.getItem("finYear") || "");
+
   const [activeTab, setActiveTab] = useState("holiday");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
 
+  const [recordId, setRecordId] = useState(data?.id || null);
+  const [isActive, setIsActive] = useState(
+    data ? data.active === "Active" || data.active === true : true,
+  );
+
   const [form, setForm] = useState({
-    year: data?.year || "",
+    year: data?.year ? String(data.year) : "",
   });
 
   const [rows, setRows] = useState([emptyRow()]);
+
+  /* ---------------- LOAD RECORD FOR EDIT ---------------- */
+
+  const applyRecord = (record) => {
+    if (!record) return;
+
+    setRecordId(record.id ?? null);
+    setIsActive(record.active === "Active" || record.active === true);
+    setForm({ year: record.year ? String(record.year) : "" });
+
+    const details =
+      record.workingDaysCalculationDetailsVO ||
+      record.workingDaysCalculationDetailsDTO ||
+      record.workingDaysCalculationDetails ||
+      [];
+
+    const mapped = details.map((d) => ({
+      id: d.id || Date.now() + Math.random(),
+      holidayType: d.holiday || "",
+      noOfHolidays:
+        d.noOfHolidays === null || d.noOfHolidays === undefined
+          ? ""
+          : String(d.noOfHolidays),
+      remarks: d.remarks || "",
+    }));
+
+    setRows(mapped.length ? mapped : [emptyRow()]);
+  };
+
+  useEffect(() => {
+    if (!data?.id) return;
+
+    let cancelled = false;
+
+    const load = async () => {
+      setIsLoading(true);
+      try {
+        const response =
+          await workingDaysCalculationAPI.getWorkingDaysCalculationById(
+            data.id,
+          );
+
+        if (cancelled) return;
+
+        if (response?.status === false) {
+          throw new Error(
+            response?.paramObjectsMap?.errorMessage || "Record not found",
+          );
+        }
+
+        applyRecord(parseRecord(response) || data);
+      } catch (err) {
+        console.error("Failed to load Working Days Calculation:", err);
+        addToast("Failed to load Working Days Calculation", "error");
+        // fall back to whatever the list row already carried
+        if (!cancelled) applyRecord(data);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.id]);
+
+  /* ---------------- CALCULATIONS ---------------- */
 
   // Year days follow the selected year (366 for a leap year)
   const noOfYearDays = form.year
@@ -133,6 +236,24 @@ const WorkingDaysCalculationForm = ({ data, onBack }) => {
       ? 366
       : 365
     : "";
+
+  const totalHolidays = rows.reduce(
+    (s, r) => s + (parseInt(r.noOfHolidays, 10) || 0),
+    0,
+  );
+
+  const noOfWorkingDays =
+    noOfYearDays === "" ? "" : noOfYearDays - totalHolidays;
+
+  // keep a saved year selectable even if it is outside current year +/- 5
+  const yearOptions =
+    form.year && !BASE_YEAR_OPTIONS.some((o) => o.value === form.year)
+      ? [...BASE_YEAR_OPTIONS, { value: form.year, label: form.year }].sort(
+          (a, b) => Number(a.value) - Number(b.value),
+        )
+      : BASE_YEAR_OPTIONS;
+
+  /* ---------------- HANDLERS ---------------- */
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -148,6 +269,10 @@ const WorkingDaysCalculationForm = ({ data, onBack }) => {
   };
 
   const handleRowChange = (index, field, value) => {
+    if (fieldErrors.rows || fieldErrors.holidays) {
+      setFieldErrors((prev) => ({ ...prev, rows: "", holidays: "" }));
+    }
+
     const updatedRows = [...rows];
     updatedRows[index] = { ...updatedRows[index], [field]: value };
     setRows(updatedRows);
@@ -161,56 +286,123 @@ const WorkingDaysCalculationForm = ({ data, onBack }) => {
     }
   };
 
+  // Each holiday type can be picked once; a saved custom value stays visible
   const getAvailableHolidayTypes = (currentIndex) => {
     const selected = rows
       .filter((_, i) => i !== currentIndex)
       .map((r) => r.holidayType);
-    return HOLIDAY_TYPE_OPTIONS.filter((t) => !selected.includes(t.value));
+
+    const options = HOLIDAY_TYPE_OPTIONS.filter(
+      (t) => !selected.includes(t.value),
+    );
+
+    const current = rows[currentIndex]?.holidayType;
+    if (current && !HOLIDAY_TYPE_OPTIONS.some((t) => t.value === current)) {
+      options.push({ value: current, label: current });
+    }
+
+    return options;
   };
 
-  // Totals
-  const totalHolidays = rows.reduce(
-    (s, r) => s + (parseInt(r.noOfHolidays, 10) || 0),
-    0,
-  );
-  const noOfWorkingDays =
-    noOfYearDays === "" ? "" : noOfYearDays - totalHolidays;
+  /* ---------------- VALIDATION ---------------- */
 
   const validate = () => {
     const errors = {};
+
     if (!form.year) errors.year = "Year is required";
-    if (noOfYearDays !== "" && totalHolidays > noOfYearDays) {
+
+    const usedRows = rows.filter(
+      (r) => r.holidayType || r.noOfHolidays !== "" || r.remarks,
+    );
+
+    for (const r of usedRows) {
+      if (!r.holidayType) {
+        errors.rows = "Select a Holiday Type for every row that has data";
+        break;
+      }
+      const n = Number(r.noOfHolidays);
+      if (r.noOfHolidays === "" || !Number.isInteger(n) || n < 0) {
+        errors.rows = `Enter a whole number (0 or more) of holidays for "${r.holidayType}"`;
+        break;
+      }
+    }
+
+    if (!errors.rows && noOfYearDays !== "" && totalHolidays > noOfYearDays) {
       errors.holidays = `Total holidays (${totalHolidays}) cannot exceed the days in the year (${noOfYearDays})`;
     }
+
     setFieldErrors(errors);
 
-    if (errors.holidays) setActiveTab("workingDays");
+    if (errors.rows) setActiveTab("holiday");
+    else if (errors.holidays) setActiveTab("workingDays");
+
     return Object.keys(errors).length === 0;
   };
+
+  /* ---------------- SAVE ---------------- */
 
   const handleSave = async () => {
     if (!validate()) return;
     setIsSubmitting(true);
 
-    const payload = {
-      ...form,
-      noOfYearDays,
-      rows,
-      noOfTotalHolidays: totalHolidays,
-      noOfWorkingDays,
-    };
-    console.log("Saving payload:", payload);
+    const details = rows
+      .filter((r) => r.holidayType)
+      .map((r) => ({
+        holiday: r.holidayType,
+        noOfHolidays: Number(r.noOfHolidays) || 0,
+        remarks: r.remarks || "",
+      }));
 
-    setTimeout(() => {
-      alert(
-        data
-          ? "Working Days Calculation Updated Successfully!"
-          : "Working Days Calculation Saved Successfully!",
+    const payload = {
+      ...(recordId ? { id: recordId } : {}),
+      active: isActive,
+      branch: branchId ? Number(branchId) : 0,
+      orgId: orgId ? Number(orgId) : 0,
+      createdBy: userName,
+      financialYear,
+      year: form.year,
+      noOfYearDays: Number(noOfYearDays),
+      noOfWorkingDays: Number(noOfWorkingDays),
+      workingDaysCalculationDetailsDTO: details,
+    };
+
+    try {
+      const response =
+        await workingDaysCalculationAPI.createUpdateWorkingDaysCalculation(
+          payload,
+        );
+
+      if (response?.status === false || response?.statusFlag === "Error") {
+        const msg =
+          response?.paramObjectsMap?.errorMessage ||
+          response?.paramObjectsMap?.message ||
+          response?.errors?.[0]?.longMessage ||
+          "Failed to save Working Days Calculation";
+        addToast(msg, "error");
+        return;
+      }
+
+      addToast(
+        response?.paramObjectsMap?.message ||
+          (recordId
+            ? "Working Days Calculation Updated Successfully!"
+            : "Working Days Calculation Saved Successfully!"),
+        "success",
       );
-      setIsSubmitting(false);
       onBack();
-    }, 1000);
+    } catch (err) {
+      const msg =
+        err?.response?.data?.paramObjectsMap?.errorMessage ||
+        err?.response?.data?.paramObjectsMap?.message ||
+        err?.message ||
+        "Failed to save Working Days Calculation";
+      addToast(msg, "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
+
+  /* ---------------- STYLES ---------------- */
 
   const tabButtonClass = (key) =>
     `px-4 py-1.5 text-xs font-semibold rounded-t transition-colors ${
@@ -244,6 +436,11 @@ const WorkingDaysCalculationForm = ({ data, onBack }) => {
             ? "Edit Working Days Calculation"
             : "Add Working Days Calculation"}
         </h2>
+        {isLoading && (
+          <span className="text-[11px] text-gray-500 dark:text-gray-400">
+            Loading...
+          </span>
+        )}
       </div>
 
       {/* Card */}
@@ -258,7 +455,7 @@ const WorkingDaysCalculationForm = ({ data, onBack }) => {
             onChange={handleChange}
             error={fieldErrors.year}
             required
-            options={YEAR_OPTIONS}
+            options={yearOptions}
           />
           <Field
             label="No. Of Year Days"
@@ -400,6 +597,12 @@ const WorkingDaysCalculationForm = ({ data, onBack }) => {
                 </tfoot>
               </table>
             </div>
+
+            {fieldErrors.rows && (
+              <p className="text-[11px] text-red-500 dark:text-red-400 mt-1">
+                {fieldErrors.rows}
+              </p>
+            )}
           </div>
         )}
 
@@ -438,7 +641,7 @@ const WorkingDaysCalculationForm = ({ data, onBack }) => {
           </button>
           <button
             onClick={handleSave}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isLoading}
             className="flex items-center gap-1 px-3 py-1.5 rounded text-xs text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
           >
             <Save className="h-3 w-3" />
