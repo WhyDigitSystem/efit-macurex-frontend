@@ -1,53 +1,58 @@
 import React, { useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import { useToast } from "../../Toast/ToastContext";
+import lcDeliveryScheduleAPI from "../../../api/LabourCharges/lcDeliveryScheduleAPI";
 
 const LCDeliveryScheduleList = ({ onAddNew, onEdit, onBack }) => {
+  const [orgId] = useState(Number(localStorage.getItem("orgId")) || 0);
+  const [branchId] = useState(Number(localStorage.getItem("branchId")) || 0);
+  const { addToast } = useToast();
+
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
-    // Dummy Data
-    const dummyData = [
-      {
-        id: 1,
-        docNo: "LCDS001",
-        plantId: "Plant 001",
-        customerName: "ABC Appliances",
-        monthOfSchedule: "November",
-        monthYear: "Nov-2026",
-        docDate: "17/11/2026",
-        active: true,
-      },
-      {
-        id: 2,
-        docNo: "LCDS002",
-        plantId: "Plant 002",
-        customerName: "Bosch Ltd",
-        monthOfSchedule: "November",
-        monthYear: "Nov-2026",
-        docDate: "17/11/2026",
-        active: true,
-      },
-      {
-        id: 3,
-        docNo: "LCDS003",
-        plantId: "Plant 001",
-        customerName: "XYZ Industries",
-        monthOfSchedule: "October",
-        monthYear: "Oct-2026",
-        docDate: "01/10/2026",
-        active: false,
-      },
-    ];
-    dummyData.sort((a, b) => b.id - a.id);
-    setData(dummyData);
-    setLoading(false);
+    try {
+      const list = await lcDeliveryScheduleAPI.getLCDeliveryScheduleByOrgId(
+        branchId,
+        orgId,
+      );
+
+      const mapped = (list || [])
+        .map((item) => ({
+          id: item.id,
+          docNo: item.docId || "",
+          plantId:
+            item.branch?.branchName || item.branch?.branchCode || "",
+          customerName:
+            item.customerId?.customerName ||
+            item.customerId?.customerCode ||
+            "",
+          monthOfSchedule: item.monthOfSchedule || "",
+          monthYear: item.monthYear || "",
+          docDate: item.docDate || "",
+          active: item.active === true,
+          raw: item,
+        }))
+        .sort((a, b) => (b.id || 0) - (a.id || 0));
+
+      setData(mapped);
+    } catch (error) {
+      console.error("Failed to load LC Delivery Schedule records:", error);
+      setData([]);
+      addToast("Failed to load LC Delivery Schedule records", "error");
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    loadData();
-  }, []);
+    if (orgId && branchId) {
+      loadData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, branchId]);
 
   const handleEdit = (row) => {
     onEdit(row);
@@ -61,7 +66,7 @@ const LCDeliveryScheduleList = ({ onAddNew, onEdit, onBack }) => {
       type: "text",
       noWrap: true,
     },
-    { key: "plantId", label: "Plant ID", accessor: "plantId", type: "text" },
+    { key: "plantId", label: "Branch", accessor: "plantId", type: "text" },
     {
       key: "customerName",
       label: "Customer Name",
@@ -85,7 +90,7 @@ const LCDeliveryScheduleList = ({ onAddNew, onEdit, onBack }) => {
       key: "docDate",
       label: "Doc. Date",
       accessor: "docDate",
-      type: "text",
+      type: "date",
       noWrap: true,
     },
     {
@@ -130,14 +135,14 @@ const LCDeliveryScheduleList = ({ onAddNew, onEdit, onBack }) => {
       label: "Active",
       field: "active",
       filterValue: "active",
-      activeValue: "Active",
+      activeValue: true,
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
       filterValue: "inactive",
-      activeValue: "Active",
+      activeValue: true,
     },
   ];
 
