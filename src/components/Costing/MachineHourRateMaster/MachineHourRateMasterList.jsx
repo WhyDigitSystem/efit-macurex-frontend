@@ -1,59 +1,208 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import machineHourRateAPI from "../../../api/machineHourRateAPI"; // adjust path
+import { useToast } from "../../Toast/ToastContext";
+
+// Picks the list out of the response whatever the VO key is called
+const extractList = (response) => {
+  const map =
+    response?.paramObjectsMap || response?.data?.paramObjectsMap || {};
+
+  const preferred =
+    map.machineHourRateVO || map.machineHourRateVOs || map.machineHourRate;
+
+  if (Array.isArray(preferred)) return preferred;
+
+  const firstArray = Object.values(map).find((v) => Array.isArray(v));
+  if (firstArray) return firstArray;
+
+  return Array.isArray(response) ? response : [];
+};
+
+const formatDate = (value) => {
+  if (!value) return "-";
+  try {
+    const d = new Date(value);
+    if (isNaN(d.getTime())) return value;
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const yyyy = d.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  } catch {
+    return value;
+  }
+};
+
+const money = (v) => Number(v || 0).toFixed(2);
+
+const isApproved = (v) =>
+  ["yes", "y", "true", "approved"].includes(String(v ?? "").toLowerCase());
+
+const joinLabel = (code, name) =>
+  `${code || ""}${code && name ? " - " : ""}${name || ""}`;
 
 const MachineHourRateMasterList = ({ onAddNew, onEdit, onBack }) => {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const { addToast } = useToast();
 
-  const loadData = async () => {
+  const [orgId] = useState(localStorage.getItem("orgId"));
+  const [branchId] = useState(localStorage.getItem("branchId"));
+
+  const loadData = useCallback(async () => {
+    if (!orgId) {
+      setData([]);
+      return;
+    }
+
     setLoading(true);
-    // Dummy Data
-    const dummyData = [
-      {
-        id: 1,
-        mcCostId: "MC001",
-        plantId: "Plant 001",
-        machineName: "CNC Lathe 01",
-        machineLocation: "Location 001",
-        date: "19/11/2026",
-        machineHourRate: "412.50",
-        machineHourRateWithSurcharge: "433.13",
-        status: "Pending",
-      },
-      {
-        id: 2,
-        mcCostId: "MC002",
-        plantId: "Plant 001",
-        machineName: "Press 100T",
-        machineLocation: "Location 002",
-        date: "19/11/2026",
-        machineHourRate: "286.00",
-        machineHourRateWithSurcharge: "300.30",
-        status: "Approved",
-      },
-      {
-        id: 3,
-        mcCostId: "MC003",
-        plantId: "Plant 002",
-        machineName: "VMC 02",
-        machineLocation: "Location 003",
-        date: "05/11/2026",
-        machineHourRate: "534.75",
-        machineHourRateWithSurcharge: "561.49",
-        status: "Approved",
-      },
-    ];
-    dummyData.sort((a, b) => b.id - a.id);
-    setData(dummyData);
-    setLoading(false);
-  };
+    try {
+      // API signature is (branch, orgId)
+      const response = await machineHourRateAPI.getMachineHourRateByOrgId(
+        branchId,
+        orgId,
+      );
+
+      // lookups so ids turn into readable names
+      // (fetched before the empty-list check so they are always called)
+      const machineMap = {};
+      const locationMap = {};
+      const plantMap = {};
+
+      try {
+        const machines = await machineHourRateAPI.getMachineMasterByOrgId(
+          branchId,
+          orgId,
+        );
+        machines.forEach((m) => {
+          machineMap[String(m.id)] = joinLabel(
+            m.machineInstrumentNo,
+            m.machineInstrumentName,
+          );
+        });
+      } catch (e) {
+        console.error("Failed to load Machines:", e);
+      }
+
+      try {
+        const locs = await machineHourRateAPI.getLocationByOrgId(
+          branchId,
+          orgId,
+        );
+        locs.forEach((l) => {
+          const label = joinLabel(l.locationId, l.locationName);
+          locationMap[String(l.id)] = label;
+          if (l.locationId) locationMap[String(l.locationId)] = label;
+        });
+      } catch (e) {
+        console.error("Failed to load Locations:", e);
+      }
+
+      try {
+        const branches = await machineHourRateAPI.getBranchByOrgId(orgId);
+        branches.forEach((b) => {
+          const label = b.branchName || b.branchCode || "-";
+          plantMap[String(b.id)] = label;
+          if (b.branchCode) plantMap[String(b.branchCode)] = label;
+        });
+      } catch (e) {
+        console.error("Failed to load Plants:", e);
+      }
+
+      // Backend answers status:false + "Not Found" when there are no records yet.
+      // Treat that as an empty list, not as an error.
+      const notFound = String(
+        response?.paramObjectsMap?.errorMessage || "",
+      ).toLowerCase();
+
+      if (response?.status === false && notFound.includes("not found")) {
+        setData([]);
+        return;
+      }
+
+      if (response?.status === false) {
+        throw new Error(
+          response?.paramObjectsMap?.message || "Failed to load records",
+        );
+      }
+
+      const list = extractList(response);
+
+      // value can be an id or an object with an id
+      const idOf = (v) => (v && typeof v === "object" ? v.id : v);
+
+      const mapped = (list || []).map((item) => {
+        const approved = isApproved(item.approved);
+
+        const machineObj =
+          item.machineName && typeof item.machineName === "object"
+            ? item.machineName
+            : null;
+        const locationObj =
+          item.machineLocation && typeof item.machineLocation === "object"
+            ? item.machineLocation
+            : null;
+        const branchObj =
+          item.branch && typeof item.branch === "object" ? item.branch : null;
+
+        const machineLabel =
+          machineMap[String(idOf(item.machineName))] ||
+          (machineObj
+            ? joinLabel(
+                machineObj.machineInstrumentNo,
+                machineObj.machineInstrumentName,
+              )
+            : "") ||
+          "-";
+
+        const locationLabel =
+          locationMap[String(idOf(item.machineLocation))] ||
+          locationObj?.locationName ||
+          "-";
+
+        const plantLabel =
+          [idOf(item.branch), item.branchCode]
+            .map((k) => plantMap[String(k)])
+            .find(Boolean) ||
+          branchObj?.branchName ||
+          item.branchCode ||
+          "-";
+
+        return {
+          id: item.id,
+          mcCostId: item.docId || item.machineHourRateDocId || "-",
+          plantId: plantLabel,
+          machineName: machineLabel,
+          machineLocation: locationLabel,
+          date: formatDate(item.docDate),
+          machineHourRate: money(item.machineHourRate),
+          machineHourRateWithSurcharge: money(
+            item.machineHourRateIncludingSurcharge,
+          ),
+          createdBy: item.createdBy || "-",
+          financialYear: item.financialYear || "",
+          status: approved ? "Approved" : "Pending",
+          _raw: item,
+        };
+      });
+
+      mapped.sort((a, b) => Number(b.id) - Number(a.id));
+      setData(mapped);
+    } catch (err) {
+      console.error("Failed to load Machine Hour Rates:", err);
+      addToast("Failed to load Machine Hour Rates", "error");
+      setData([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [orgId, branchId, addToast]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
   const handleEdit = (row) => {
-    onEdit(row);
+    onEdit?.(row._raw || row);
   };
 
   const columns = [
@@ -130,6 +279,8 @@ const MachineHourRateMasterList = ({ onAddNew, onEdit, onBack }) => {
     "plantId",
     "machineName",
     "machineLocation",
+    "createdBy",
+    "financialYear",
   ];
 
   const filterOptions = [

@@ -1,5 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowLeft, Save, X } from "lucide-react";
+import labourHourRateAPI from "../../../api/labourHourRateAPI"; // adjust path
+import { useToast } from "../../Toast/ToastContext";
 
 const controlClasses =
   "w-full h-[30px] px-2 rounded border text-xs leading-none transition-colors " +
@@ -55,13 +57,120 @@ const Field = ({
 const fieldGrid =
   "grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-2 items-start";
 
+const str = (v) => (v === null || v === undefined ? "" : String(v));
+
+// Pulls the record out of getLabourHourRateById
+const parseRecord = (response) => {
+  const map =
+    response?.paramObjectsMap || response?.data?.paramObjectsMap || {};
+
+  let record =
+    map.labourHourRateVO ||
+    map.labourHourRateVOs ||
+    map.labourHourRate ||
+    Object.values(map).find((v) => v && typeof v === "object");
+
+  if (Array.isArray(record)) record = record[0];
+
+  return record || null;
+};
+
 const LabourHourRateForm = ({ data, onBack }) => {
+  const { addToast } = useToast();
+
+  const [orgId] = useState(localStorage.getItem("orgId"));
+  const [branchId] = useState(localStorage.getItem("branchId"));
+  // adjust these keys to whatever your login stores
+  const [branchCode, setBranchCode] = useState(
+    localStorage.getItem("branchCode") || "",
+  );
+  const [userName] = useState(localStorage.getItem("userName") || "");
+  const [financialYear] = useState(localStorage.getItem("finYear") || "");
+
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
 
+  const [recordId, setRecordId] = useState(data?.id || null);
+  const [isActive, setIsActive] = useState(
+    data ? data.active === "Active" || data.active === true : true,
+  );
+
   const [form, setForm] = useState({
-    labourHourRate: data?.labourHourRate || "",
+    labourHourRate: str(data?.labourHourRate),
   });
+
+  /* ---------------- BRANCH CODE FOR THE LOGGED-IN BRANCH ---------------- */
+
+  useEffect(() => {
+    if (!orgId || !branchId) return;
+
+    let cancelled = false;
+
+    const loadBranchCode = async () => {
+      try {
+        const branches = await labourHourRateAPI.getBranchByOrgId(orgId);
+        const mine = branches.find((b) => String(b.id) === String(branchId));
+        if (!cancelled && mine?.branchCode) setBranchCode(mine.branchCode);
+      } catch (err) {
+        console.error("Failed to load branch code:", err);
+      }
+    };
+
+    loadBranchCode();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* ---------------- LOAD RECORD FOR EDIT ---------------- */
+
+  const applyRecord = (record) => {
+    if (!record) return;
+
+    setRecordId(record.id ?? null);
+    setIsActive(record.active === "Active" || record.active === true);
+    setForm({ labourHourRate: str(record.labourHourRate) });
+  };
+
+  useEffect(() => {
+    if (!data?.id) return;
+
+    let cancelled = false;
+
+    const load = async () => {
+      setIsLoading(true);
+      try {
+        const response = await labourHourRateAPI.getLabourHourRateById(data.id);
+
+        if (cancelled) return;
+
+        if (response?.status === false) {
+          throw new Error(
+            response?.paramObjectsMap?.errorMessage || "Record not found",
+          );
+        }
+
+        applyRecord(parseRecord(response) || data);
+      } catch (err) {
+        console.error("Failed to load Labour Hour Rate:", err);
+        addToast("Failed to load Labour Hour Rate", "error");
+        // fall back to whatever the list row already carried
+        if (!cancelled) applyRecord(data);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.id]);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -80,7 +189,7 @@ const LabourHourRateForm = ({ data, onBack }) => {
     const errors = {};
     if (form.labourHourRate === "")
       errors.labourHourRate = "Labour Hour Rate is required";
-    else if (parseFloat(form.labourHourRate) <= 0)
+    else if (!(parseFloat(form.labourHourRate) > 0))
       errors.labourHourRate = "Must be greater than 0";
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
@@ -90,18 +199,49 @@ const LabourHourRateForm = ({ data, onBack }) => {
     if (!validate()) return;
     setIsSubmitting(true);
 
-    const payload = { ...form };
-    console.log("Saving payload:", payload);
+    const payload = {
+      ...(recordId ? { id: recordId } : {}),
+      active: isActive,
+      branch: branchId ? Number(branchId) : 0,
+      branchCode,
+      orgId: orgId ? Number(orgId) : 0,
+      createdBy: userName,
+      financialYear,
+      labourHourRate: Number(parseFloat(form.labourHourRate).toFixed(2)),
+    };
 
-    setTimeout(() => {
-      alert(
-        data
-          ? "Labour Hour Rate Updated Successfully!"
-          : "Labour Hour Rate Saved Successfully!",
+    try {
+      const response =
+        await labourHourRateAPI.createUpdateLabourHourRate(payload);
+
+      if (response?.status === false || response?.statusFlag === "Error") {
+        const msg =
+          response?.paramObjectsMap?.errorMessage ||
+          response?.paramObjectsMap?.message ||
+          response?.errors?.[0]?.longMessage ||
+          "Failed to save Labour Hour Rate";
+        addToast(msg, "error");
+        return;
+      }
+
+      addToast(
+        response?.paramObjectsMap?.message ||
+          (recordId
+            ? "Labour Hour Rate Updated Successfully!"
+            : "Labour Hour Rate Saved Successfully!"),
+        "success",
       );
-      setIsSubmitting(false);
       onBack();
-    }, 1000);
+    } catch (err) {
+      const msg =
+        err?.response?.data?.paramObjectsMap?.errorMessage ||
+        err?.response?.data?.paramObjectsMap?.message ||
+        err?.message ||
+        "Failed to save Labour Hour Rate";
+      addToast(msg, "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -117,6 +257,11 @@ const LabourHourRateForm = ({ data, onBack }) => {
         <h2 className="text-base font-semibold text-gray-900 dark:text-white">
           {data ? "Edit Labour Hour Rate" : "Add Labour Hour Rate"}
         </h2>
+        {isLoading && (
+          <span className="text-[11px] text-gray-500 dark:text-gray-400">
+            Loading...
+          </span>
+        )}
       </div>
 
       {/* Card */}
@@ -149,7 +294,7 @@ const LabourHourRateForm = ({ data, onBack }) => {
           </button>
           <button
             onClick={handleSave}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isLoading}
             className="flex items-center gap-1 px-3 py-1.5 rounded text-xs text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
           >
             <Save className="h-3 w-3" />
