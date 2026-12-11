@@ -1,55 +1,53 @@
 import React, { useEffect, useState } from "react";
 import CommonListViewTable from "../../../utils/CommonListViewTable";
+import { useToast } from "../../Toast/ToastContext";
+import lcInvoiceAPI from "../../../api/LabourCharges/lcInvoiceAPI";
 
 const LCInvoiceList = ({ onAddNew, onEdit, onBack }) => {
+  const [orgId] = useState(Number(localStorage.getItem("orgId")) || 0);
+  const [branchId] = useState(Number(localStorage.getItem("branchId")) || 0);
+  const { addToast } = useToast();
+
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
-    // Dummy Data
-    const dummyData = [
-      {
-        id: 1,
-        invoiceNo: "LCINV001",
-        plantId: "Plant 001",
-        department: "Sales",
-        customerName: "ABC Appliances",
-        lcPoNo: "LC001",
-        invoiceDate: "16/11/2026",
-        totalAmount: "59000.00",
-        active: true,
-      },
-      {
-        id: 2,
-        invoiceNo: "LCINV002",
-        plantId: "Plant 002",
-        department: "Dispatch",
-        customerName: "Bosch Ltd",
-        lcPoNo: "LC002",
-        invoiceDate: "16/11/2026",
-        totalAmount: "84960.00",
-        active: true,
-      },
-      {
-        id: 3,
-        invoiceNo: "LCINV003",
-        plantId: "Plant 001",
-        department: "Sales",
-        customerName: "XYZ Industries",
-        lcPoNo: "LC003",
-        invoiceDate: "15/11/2026",
-        totalAmount: "21240.00",
-        active: false,
-      },
-    ];
-    dummyData.sort((a, b) => b.id - a.id);
-    setData(dummyData);
-    setLoading(false);
+    try {
+      const records = await lcInvoiceAPI.getLCInvoiceByOrgId(branchId, orgId);
+
+      const mapped = (records || [])
+        .map((item) => ({
+          id: item.id ?? item.docId,
+          invoiceNo: item.docId || "",
+          plantId: item.branch?.branchName || item.branch?.branchCode || "",
+          department:
+            item.department?.departmentName ||
+            item.department?.departmentCode ||
+            "",
+          customerName: item.customerId?.customerName || "",
+          lcPoNo: item.lcpoNo || "",
+          invoiceDate: item.docDate || "",
+          totalAmount:
+            item.totalAmount != null ? Number(item.totalAmount) : "",
+          active: item.active === true,
+          raw: item,
+        }))
+        .sort((a, b) => String(b.invoiceNo).localeCompare(String(a.invoiceNo)));
+
+      setData(mapped);
+    } catch (error) {
+      console.error("Failed to load LC Invoice records:", error);
+      addToast("Failed to load LC Invoice records", "error");
+      setData([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleEdit = (row) => {
@@ -82,7 +80,7 @@ const LCInvoiceList = ({ onAddNew, onEdit, onBack }) => {
       key: "invoiceDate",
       label: "Invoice Date",
       accessor: "invoiceDate",
-      type: "text",
+      type: "date",
       noWrap: true,
     },
     {
@@ -134,14 +132,14 @@ const LCInvoiceList = ({ onAddNew, onEdit, onBack }) => {
       label: "Active",
       field: "active",
       filterValue: "active",
-      activeValue: "Active",
+      activeValue: true,
     },
     {
       value: "inactive",
       label: "Inactive",
       field: "active",
       filterValue: "inactive",
-      activeValue: "Active",
+      activeValue: true,
     },
   ];
 

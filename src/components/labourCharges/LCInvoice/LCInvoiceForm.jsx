@@ -1,5 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Save, X, Plus, Trash2 } from "lucide-react";
+import { useToast } from "../../Toast/ToastContext";
+import lcInvoiceAPI from "../../../api/LabourCharges/lcInvoiceAPI";
+import { branchAPI } from "../../../api/branchAPI";
 
 const controlClasses =
   "w-full h-[30px] px-2 rounded border text-xs leading-none transition-colors " +
@@ -86,222 +89,78 @@ const Field = ({
 const fieldGrid =
   "grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-2 items-start";
 
-// Dummy data for dropdowns
-const PLANT_OPTIONS = [
-  { value: "plant_001", label: "Plant 001" },
-  { value: "plant_002", label: "Plant 002" },
-  { value: "plant_003", label: "Plant 003" },
-];
-
 const BELONGS_TO_OPTIONS = [
-  { value: "appliances", label: "APPLIANCES" },
-  { value: "bosch", label: "BOSCH" },
+  { value: "APPLIANCES", label: "Appliances" },
+  { value: "BOSCH", label: "Bosch" },
 ];
 
-const DEPARTMENT_OPTIONS = [
-  { value: "sales", label: "Sales" },
-  { value: "dispatch", label: "Dispatch" },
-  { value: "production", label: "Production" },
-  { value: "finance", label: "Finance" },
-];
-
-// Customer master - name / CST / TIN / GSTN / GST state fill on selection
-const CUSTOMER_OPTIONS = [
-  {
-    value: "cust_001",
-    label: "CUST001",
-    name: "ABC Appliances",
-    cstNo: "CST1001",
-    tinNo: "TIN1001",
-    gstnNo: "29ABCDE1234F1Z5",
-    gstState: "Karnataka",
-  },
-  {
-    value: "cust_002",
-    label: "CUST002",
-    name: "Bosch Ltd",
-    cstNo: "CST1002",
-    tinNo: "TIN1002",
-    gstnNo: "33BOSCH5678K1Z2",
-    gstState: "Tamil Nadu",
-  },
-  {
-    value: "cust_003",
-    label: "CUST003",
-    name: "XYZ Industries",
-    cstNo: "CST1003",
-    tinNo: "TIN1003",
-    gstnNo: "27XYZIN4321L1Z9",
-    gstState: "Maharashtra",
-  },
-];
-
-const INDENT_OPTIONS = [
-  { value: "ind_001", label: "IND001" },
-  { value: "ind_002", label: "IND002" },
-  { value: "ind_003", label: "IND003" },
-];
-
-const LOCATION_OPTIONS = [
-  { value: "loc_001", label: "Location 001" },
-  { value: "loc_002", label: "Location 002" },
-  { value: "loc_003", label: "Location 003" },
-];
-
-const YES_NO_UPPER_OPTIONS = [
-  { value: "YES", label: "YES" },
-  { value: "NO", label: "NO" },
-];
-
-const YES_NO_OPTIONS = [
-  { value: "yes", label: "Yes" },
-  { value: "no", label: "No" },
-];
-
-// LC PO master - date / PO details fill on selection
-const LC_PO_OPTIONS = [
-  {
-    value: "lcpo_001",
-    label: "LC001",
-    lcPoDate: "2026-11-16",
-    poNo: "PO-1001",
-    poDate: "2026-11-10",
-  },
-  {
-    value: "lcpo_002",
-    label: "LC002",
-    lcPoDate: "2026-11-16",
-    poNo: "PO-1002",
-    poDate: "2026-11-11",
-  },
-  {
-    value: "lcpo_003",
-    label: "LC003",
-    lcPoDate: "2026-11-15",
-    poNo: "PO-1003",
-    poDate: "2026-11-12",
-  },
-];
-
-const TAX_CODE_OPTIONS = [
-  { value: "tax_001", label: "Tax Code 001" },
-  { value: "tax_002", label: "Tax Code 002" },
-  { value: "tax_003", label: "Tax Code 003" },
-];
-
-const TAX_TYPE_OPTIONS = [
-  { value: "gst", label: "GST" },
-  { value: "igst", label: "IGST" },
-  { value: "exempt", label: "Exempt" },
-];
-
-const UNIT_OPTIONS = [
-  { value: "nos", label: "Nos" },
-  { value: "kg", label: "KG" },
-  { value: "gms", label: "GMS" },
-  { value: "ltr", label: "LTR" },
-  { value: "mtr", label: "MTR" },
-];
-
-const PKG_TYPE_OPTIONS = [
-  { value: "box", label: "Box" },
-  { value: "bag", label: "Bag" },
-  { value: "carton", label: "Carton" },
-  { value: "pallet", label: "Pallet" },
-];
-
-const OUTGOING_ITEM_OPTIONS = [
-  {
-    value: "out_001",
-    label: "OUT001",
-    description: "Housing Cover - Coated",
-    customerPartNo: "CP-001",
-    hsn: "8516",
-    taxType: "gst",
-    taxPercent: "18",
-    unit: "nos",
-    rate: "118.00",
-    availableQty: "500",
-  },
-  {
-    value: "out_002",
-    label: "OUT002",
-    description: "Bracket Assembly - Plated",
-    customerPartNo: "CP-002",
-    hsn: "7326",
-    taxType: "gst",
-    taxPercent: "18",
-    unit: "nos",
-    rate: "59.00",
-    availableQty: "1200",
-  },
-  {
-    value: "out_003",
-    label: "OUT003",
-    description: "Base Plate - Treated",
-    customerPartNo: "CP-003",
-    hsn: "7308",
-    taxType: "gst",
-    taxPercent: "12",
-    unit: "nos",
-    rate: "70.80",
-    availableQty: "300",
-  },
-];
-
-const RM_ITEM_OPTIONS = [
-  {
-    value: "rm_001",
-    label: "RM001",
-    description: "Steel Sheet 1.2mm",
-    itemType: "Raw Material",
-    unit: "kg",
-  },
-  {
-    value: "rm_002",
-    label: "RM002",
-    description: "Aluminium Strip",
-    itemType: "Raw Material",
-    unit: "kg",
-  },
-  {
-    value: "rm_003",
-    label: "RM003",
-    description: "Powder Coat - Grey",
-    itemType: "Consumable",
-    unit: "kg",
-  },
-];
-
-const PARTICULARS_OPTIONS = [
-  { value: "freight", label: "Freight" },
-  { value: "insurance", label: "Insurance" },
-  { value: "packing", label: "Packing" },
-  { value: "handling", label: "Handling" },
-  { value: "other", label: "Other" },
-];
-
-const GL_ACCOUNT_OPTIONS = [
-  { value: "gl_001", label: "GL Account 001" },
-  { value: "gl_002", label: "GL Account 002" },
-  { value: "gl_003", label: "GL Account 003" },
+const STOCK_POSTING_OPTIONS = [
+  { value: "YES", label: "Yes" },
+  { value: "NO", label: "No" },
 ];
 
 const TRANSPORT_MODE_OPTIONS = [
-  { value: "road", label: "Road" },
-  { value: "rail", label: "Rail" },
-  { value: "air", label: "Air" },
-  { value: "sea", label: "Sea" },
+  { value: "Road", label: "Road" },
+  { value: "Rail", label: "Rail" },
+  { value: "Air", label: "Air" },
+  { value: "Sea", label: "Sea" },
 ];
+
+const PKG_TYPE_OPTIONS = [
+  { value: "Box", label: "Box" },
+  { value: "Bag", label: "Bag" },
+  { value: "Carton", label: "Carton" },
+  { value: "Pallet", label: "Pallet" },
+];
+
+const TAX_TYPE_OPTIONS = [
+  { value: "GST", label: "GST" },
+  { value: "IGST", label: "IGST" },
+  { value: "EXEMPT", label: "Exempt" },
+];
+
+const TABS = [
+  { key: "lcDetails", label: "LC Details" },
+  { key: "consumedRm", label: "Consumed RM Details" },
+  { key: "taxDetails", label: "Tax Details" },
+  { key: "lcSummary", label: "LC Summary" },
+];
+
+const num = (v) => {
+  const n = parseFloat(v);
+  return Number.isNaN(n) ? 0 : n;
+};
+
+const toNumber = (v) => {
+  const n = Number(v);
+  return Number.isNaN(n) ? 0 : n;
+};
+
+// datetime-local ("YYYY-MM-DDTHH:mm") <-> API ("YYYY-MM-DDTHH:mm:ss")
+const toDateTimeLocal = (v) => (v ? String(v).slice(0, 16) : "");
+const toDateTimeOut = (v) => {
+  if (!v) return "";
+  return v.length === 16 ? `${v}:00` : v;
+};
+
+// Merge API-loaded values into existing options without duplicates
+const mergeOptions = (current, incoming) => {
+  const map = new Map(current.map((opt) => [String(opt.value), opt]));
+  (incoming || []).forEach((opt) => {
+    if (opt && opt.value != null && !map.has(String(opt.value))) {
+      map.set(String(opt.value), opt);
+    }
+  });
+  return Array.from(map.values());
+};
 
 const emptyLcRow = () => ({
   id: Date.now() + Math.random(),
-  outgoingItemCode: "",
-  outgoingItemDescription: "",
-  customerPartNo: "",
-  hsnSacCode: "",
-  taxType: "",
-  taxPercent: "",
+  itemCode: "",
+  itemDescription: "",
+  taxType: "GST",
+  taxCode: "",
+  taxPercent: "18",
   unit: "",
   rate: "",
   availableQty: "",
@@ -319,10 +178,9 @@ const emptyLcRow = () => ({
 
 const emptyRmRow = () => ({
   id: Date.now() + Math.random(),
-  rmItemCode: "",
-  rmItemDescription: "",
-  itemType: "",
-  unit: "",
+  itemCode: "",
+  itemDescription: "",
+  unitLabel: "",
   consumedQty: "",
 });
 
@@ -333,13 +191,16 @@ const emptyTaxRow = () => ({
   glAccountName: "",
 });
 
-// Amount = Qty x Rate; tax split follows Is IGST Appl
-const recalcRow = (row, isIgst) => {
-  const amount = (parseFloat(row.qty) || 0) * (parseFloat(row.rate) || 0);
-  const pct = parseFloat(row.taxPercent) || 0;
-  const sgstRate = isIgst ? 0 : pct / 2;
-  const cgstRate = isIgst ? 0 : pct / 2;
-  const igstRate = isIgst ? pct : 0;
+// Amount = Qty x Rate; IGST rows apply the full rate, GST rows split evenly,
+// EXEMPT rows carry no tax.
+const recalcRow = (row) => {
+  const amount = num(row.qty) * num(row.rate);
+  const pct = num(row.taxPercent);
+  const isIgst = row.taxType === "IGST";
+  const isExempt = row.taxType === "EXEMPT";
+  const sgstRate = isExempt || isIgst ? 0 : pct / 2;
+  const cgstRate = isExempt || isIgst ? 0 : pct / 2;
+  const igstRate = isIgst && !isExempt ? pct : 0;
   return {
     ...row,
     amount: amount.toFixed(2),
@@ -421,53 +282,457 @@ const amountToWords = (amount) => {
   return words + " Only";
 };
 
-const TABS = [
-  { key: "lcDetails", label: "LC Details" },
-  { key: "consumedRm", label: "Consumed RM Details" },
-  { key: "taxDetails", label: "Tax Details" },
-  { key: "lcSummary", label: "LC Summary" },
-];
-
 const LCInvoiceForm = ({ data, onBack }) => {
+  const [orgId] = useState(Number(localStorage.getItem("orgId")) || 0);
+  const [branchId] = useState(Number(localStorage.getItem("branchId")) || 0);
+  const { addToast } = useToast();
+
+  const financialYear = String(new Date().getFullYear());
+
   const [activeTab, setActiveTab] = useState("lcDetails");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+
+  const [plantOptions, setPlantOptions] = useState([]);
+  const [customerOptions, setCustomerOptions] = useState([]);
+  const [itemOptions, setItemOptions] = useState([]);
+  const [unitOptions, setUnitOptions] = useState([]);
+  const [departmentOptions, setDepartmentOptions] = useState([]);
+  const [locationOptions, setLocationOptions] = useState([]);
+  const [taxOptions, setTaxOptions] = useState([]);
+  const [indentOptions, setIndentOptions] = useState([]);
+  const [scheduleOptions, setScheduleOptions] = useState([]);
+
+  const [recordId, setRecordId] = useState(
+    typeof data?.id === "number" ? data.id : null,
+  );
+  const [recordActive, setRecordActive] = useState(data?.active ?? true);
+  const [recordCreatedBy, setRecordCreatedBy] = useState(data?.createdBy || "");
 
   const [form, setForm] = useState({
-    plantId: data?.plantId || "",
-    invoiceNo: data?.invoiceNo || "",
-    belongsTo: data?.belongsTo || "",
-    invoiceDate: data?.invoiceDate || "",
-    department: data?.department || "",
-    customerId: data?.customerId || "",
+    plantId: data?.plantId ? String(data.plantId) : "",
+    docNo: data?.docNo || data?.invoiceNo || "",
+    belongsTo: "",
+    docDate: data?.invoiceDate || "",
+    department: "",
+    customerId: "",
     customerName: data?.customerName || "",
-    indentNo: data?.indentNo || "",
-    cstNo: data?.cstNo || "",
-    tinNo: data?.tinNo || "",
-    scheduleNo: data?.scheduleNo || "",
-    scheduleDate: data?.scheduleDate || "",
-    locationId: data?.locationId || "",
-    stockPosting: data?.stockPosting || "YES",
+    indentNo: "",
+    scheduleNo: "",
+    locationId: "",
+    stockPosting: "Pending",
     lcPoNo: data?.lcPoNo || "",
-    lcPoDate: data?.lcPoDate || "",
-    partyGstState: data?.partyGstState || "",
-    taxCode: data?.taxCode || "",
-    poDate: data?.poDate || "",
-    isIgstAppl: data?.isIgstAppl || "no",
-    pdiNo: data?.pdiNo || "",
-    poNo: data?.poNo || "",
-    gstnNo: data?.gstnNo || "",
-    timeOfIssue: data?.timeOfIssue || "",
-    timeOfRemoval: data?.timeOfRemoval || "",
-    freight: data?.freight || "",
-    paymentTerms: data?.paymentTerms || "",
-    modeOfTransport: data?.modeOfTransport || "",
-    packageType: data?.packageType || "",
+    pdiNo: "",
+    timeOfIssue: "",
+    timeOfRemoval: "",
+    fright: "",
+    paymentTerms: "",
+    modeOfTransport: "",
+    packageType: "",
   });
 
   const [lcRows, setLcRows] = useState([emptyLcRow()]);
   const [rmRows, setRmRows] = useState([emptyRmRow()]);
   const [taxRows, setTaxRows] = useState([emptyTaxRow()]);
+
+  const initializedRef = useRef(false);
+
+  useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
+    const init = async () => {
+      setLoading(true);
+      try {
+        const [
+          customers,
+          items,
+          branches,
+          units,
+          departments,
+          locations,
+          taxes,
+          indents,
+          schedules,
+          generatedDocNo,
+        ] = await Promise.all([
+          lcInvoiceAPI.getCustomers(branchId, orgId).catch(() => []),
+          lcInvoiceAPI.getItems(branchId, orgId).catch(() => []),
+          branchAPI.getBranchByOrgId(orgId).catch(() => []),
+          lcInvoiceAPI.getUnits(orgId).catch(() => []),
+          lcInvoiceAPI.getDepartments(orgId).catch(() => []),
+          lcInvoiceAPI.getLocations(branchId, orgId).catch(() => []),
+          lcInvoiceAPI.getTaxDefinitions(branchId, orgId).catch(() => []),
+          lcInvoiceAPI.getMaterialIndents(branchId, orgId).catch(() => []),
+          lcInvoiceAPI
+            .getProductionScheduleOrders(branchId, orgId)
+            .catch(() => []),
+          typeof data?.id === "number"
+            ? Promise.resolve("")
+            : lcInvoiceAPI
+                .getLCInvoiceDocId(financialYear, orgId)
+                .catch(() => ""),
+        ]);
+
+        setPlantOptions(
+          (branches || []).map((b) => ({
+            value: String(b.id),
+            label: b.branchName || b.branchCode || String(b.id),
+          })),
+        );
+
+        setCustomerOptions(
+          (customers || []).map((c) => ({
+            value: String(c.id),
+            label: c.customerCode
+              ? `${c.customerCode} - ${c.customerName || ""}`
+              : c.customerName || String(c.id),
+            name: c.customerName || "",
+          })),
+        );
+
+        setItemOptions(
+          (items || []).map((it) => ({
+            value: String(it.id),
+            label: it.itemCode
+              ? `${it.itemCode} - ${it.itemDescription || ""}`
+              : it.itemDescription || String(it.id),
+            description: it.itemDescription || "",
+            unitId:
+              it.primaryUnits?.id != null ? String(it.primaryUnits.id) : "",
+            unitLabel:
+              it.primaryUnits?.unitId ||
+              it.primaryUnits?.primaryUnit ||
+              it.primaryUnits?.unitDescription ||
+              "",
+          })),
+        );
+
+        setUnitOptions(
+          (units || []).map((u) => ({
+            value: String(u.id),
+            label:
+              u.unitName ||
+              u.unitDescription ||
+              u.unitId ||
+              u.primaryUnit ||
+              String(u.id),
+          })),
+        );
+
+        setDepartmentOptions(
+          (departments || []).map((d) => ({
+            value: String(d.id),
+            label: d.departmentName || d.departmentCode || String(d.id),
+          })),
+        );
+
+        setLocationOptions(
+          (locations || []).map((l) => ({
+            value: String(l.id),
+            label: l.locationName || l.locationCode || String(l.id),
+          })),
+        );
+
+        setTaxOptions(
+          (taxes || []).map((t) => {
+            const detail = t.details?.[0] || {};
+            return {
+              value: String(t.id),
+              label: t.taxDescription || t.taxNo || String(t.id),
+              percentage:
+                detail.taxPercent ??
+                t.taxPercentage ??
+                t.percentage ??
+                t.tax ??
+                "",
+              taxType: detail.taxType?.valueDescription || "",
+            };
+          }),
+        );
+
+        setIndentOptions(
+          (indents || []).map((m) => ({
+            value: m.docId || String(m.id),
+            label: m.docId || String(m.id),
+          })),
+        );
+
+        setScheduleOptions(
+          (schedules || []).map((s) => ({
+            value: s.docId || String(s.id),
+            label: s.docId || String(s.id),
+          })),
+        );
+
+        let record = data?.raw || null;
+        if (typeof data?.id === "number") {
+          const fetched = await lcInvoiceAPI
+            .getLCInvoiceById(data.id)
+            .catch(() => null);
+          if (fetched) record = fetched;
+        }
+
+        if (record) {
+          // Ensure select values for nested objects exist as options.
+          if (record.branch?.id != null) {
+            setPlantOptions((prev) =>
+              mergeOptions(prev, [
+                {
+                  value: String(record.branch.id),
+                  label:
+                    record.branch.branchName ||
+                    record.branch.branchCode ||
+                    String(record.branch.id),
+                },
+              ]),
+            );
+          }
+          if (record.customerId?.id != null) {
+            setCustomerOptions((prev) =>
+              mergeOptions(prev, [
+                {
+                  value: String(record.customerId.id),
+                  label: record.customerId.customerName || String(record.customerId.id),
+                  name: record.customerId.customerName || "",
+                },
+              ]),
+            );
+          }
+          if (record.department?.id != null) {
+            setDepartmentOptions((prev) =>
+              mergeOptions(prev, [
+                {
+                  value: String(record.department.id),
+                  label:
+                    record.department.departmentName ||
+                    record.department.departmentCode ||
+                    String(record.department.id),
+                },
+              ]),
+            );
+          }
+          if (record.location?.id != null) {
+            setLocationOptions((prev) =>
+              mergeOptions(prev, [
+                {
+                  value: String(record.location.id),
+                  label:
+                    record.location.locationName || String(record.location.id),
+                },
+              ]),
+            );
+          }
+
+          if (record.indentNo) {
+            setIndentOptions((prev) =>
+              mergeOptions(prev, [
+                { value: record.indentNo, label: record.indentNo },
+              ]),
+            );
+          }
+
+          if (record.scheduleNo) {
+            setScheduleOptions((prev) =>
+              mergeOptions(prev, [
+                { value: record.scheduleNo, label: record.scheduleNo },
+              ]),
+            );
+          }
+
+          setForm({
+            plantId:
+              record.branch?.id != null ? String(record.branch.id) : "",
+            docNo: record.docId || "",
+            belongsTo: record.belongsTo || "Purchase",
+            docDate: record.docDate || "",
+            department:
+              record.department?.id != null
+                ? String(record.department.id)
+                : "",
+            customerId:
+              record.customerId?.id != null
+                ? String(record.customerId.id)
+                : "",
+            customerName: record.customerId?.customerName || "",
+            indentNo: record.indentNo || "",
+            scheduleNo: record.scheduleNo || "",
+            locationId:
+              record.location?.id != null ? String(record.location.id) : "",
+            stockPosting: record.stockPosting || "Pending",
+            lcPoNo: record.lcpoNo || "",
+            pdiNo: record.pdiNo || "",
+            timeOfIssue: toDateTimeLocal(record.timeOfIssue),
+            timeOfRemoval: toDateTimeLocal(record.timeOfRemoval),
+            fright: record.fright ?? "",
+            paymentTerms: record.paymentTerms || "",
+            modeOfTransport: record.modeOfTransport || "",
+            packageType: record.packagesType || "",
+          });
+
+          const details = record.lcInvoiceDetailsResponseDTO || [];
+          const detailItemOpts = details
+            .filter((d) => d.outGoingItemCode?.id != null)
+            .map((d) => ({
+              value: String(d.outGoingItemCode.id),
+              label: d.outGoingItemCode.itemCode
+                ? `${d.outGoingItemCode.itemCode} - ${
+                    d.outGoingItemCode.itemDescription || ""
+                  }`
+                : d.outGoingItemCode.itemDescription ||
+                  String(d.outGoingItemCode.id),
+              description: d.outGoingItemCode.itemDescription || "",
+              unitId: "",
+              unitLabel: d.outGoingItemCode.unit || "",
+            }));
+          if (detailItemOpts.length > 0) {
+            setItemOptions((prev) => mergeOptions(prev, detailItemOpts));
+          }
+
+          const detailTaxOpts = details
+            .filter((d) => d.taxPercentage != null)
+            .map((d) => ({
+              value: String(d.taxPercentage),
+              label: `${d.taxPercentage}%`,
+              percentage: d.taxPercentage,
+            }));
+          if (detailTaxOpts.length > 0) {
+            setTaxOptions((prev) => mergeOptions(prev, detailTaxOpts));
+          }
+
+          // API returns the GST rate, not the tax definition id — map it back
+          // to the matching Tax Code option so the dropdown shows correctly.
+          const findTaxIdByPercent = (pct) => {
+            const match = (taxes || []).find((t) => {
+              const detail = t.details?.[0] || {};
+              const defPct =
+                detail.taxPercent ??
+                t.taxPercentage ??
+                t.percentage ??
+                t.tax;
+              return defPct != null && Number(defPct) === Number(pct);
+            });
+            return match?.id != null ? String(match.id) : "";
+          };
+
+          setLcRows(
+            details.length > 0
+              ? details.map((d, i) => {
+                  const sgstRate = d.sgstRate != null ? num(d.sgstRate) : 0;
+                  const igstRate = d.igstRate != null ? num(d.igstRate) : 0;
+                  const percent =
+                    sgstRate > 0 ? sgstRate * 2 : igstRate > 0 ? igstRate : 0;
+                  return {
+                    id: d.id ?? Date.now() + i,
+                    itemCode:
+                      d.outGoingItemCode?.id != null
+                        ? String(d.outGoingItemCode.id)
+                        : "",
+                    itemDescription:
+                      d.outGoingItemCode?.itemDescription || "",
+                    taxType: d.taxType || "",
+                    taxCode:
+                      findTaxIdByPercent(d.taxPercentage) ||
+                      (d.taxPercentage != null
+                        ? String(d.taxPercentage)
+                        : ""),
+                    taxPercent: percent ? String(percent) : "",
+                    unit: d.unit != null ? String(d.unit) : "",
+                    rate: d.rate ?? "",
+                    availableQty: d.availableQty ?? "",
+                    qty: d.qty ?? "",
+                    noOfPkg: d.noOfPackage ?? "",
+                    pkgType: d.packageType || "",
+                    amount:
+                      d.amount != null ? num(d.amount).toFixed(2) : "0.00",
+                    sgstRate:
+                      d.sgstRate != null ? num(d.sgstRate).toFixed(2) : "0.00",
+                    sgstAmount:
+                      d.sgstAmount != null
+                        ? num(d.sgstAmount).toFixed(2)
+                        : "0.00",
+                    cgstRate:
+                      d.cgstRate != null ? num(d.cgstRate).toFixed(2) : "0.00",
+                    cgstAmount:
+                      d.cgstAmount != null
+                        ? num(d.cgstAmount).toFixed(2)
+                        : "0.00",
+                    igstRate:
+                      d.igstRate != null ? num(d.igstRate).toFixed(2) : "0.00",
+                    igstAmount:
+                      d.igstAmount != null
+                        ? num(d.igstAmount).toFixed(2)
+                        : "0.00",
+                  };
+                })
+              : [emptyLcRow()],
+          );
+
+          const rm = record.lcConsumedRMDetailsResponseDTO || [];
+          const rmItemOpts = rm
+            .filter((r) => r.item?.id != null)
+            .map((r) => ({
+              value: String(r.item.id),
+              label: r.item.itemCode
+                ? `${r.item.itemCode} - ${r.item.itemDescription || ""}`
+                : r.item.itemDescription || String(r.item.id),
+              description: r.item.itemDescription || "",
+              unitId: "",
+              unitLabel: r.item.unit || "",
+            }));
+          if (rmItemOpts.length > 0) {
+            setItemOptions((prev) => mergeOptions(prev, rmItemOpts));
+          }
+          setRmRows(
+            rm.length > 0
+              ? rm.map((r, i) => ({
+                  id: r.id ?? Date.now() + i,
+                  itemCode: r.item?.id != null ? String(r.item.id) : "",
+                  itemDescription: r.item?.itemDescription || "",
+                  unitLabel: r.item?.unit || "",
+                  consumedQty: r.consumedQty ?? "",
+                }))
+              : [emptyRmRow()],
+          );
+
+          const tax = record.lcInvoiceTaxDetailsResponseDTO || [];
+          setTaxRows(
+            tax.length > 0
+              ? tax.map((t, i) => ({
+                  id: t.id ?? Date.now() + i,
+                  particulars: t.particulars || "",
+                  amount: t.amount ?? "",
+                  glAccountName: t.glAccountName || "",
+                }))
+              : [emptyTaxRow()],
+          );
+
+          setRecordId(
+            record.id ?? (typeof data?.id === "number" ? data.id : null),
+          );
+          setRecordActive(record.active ?? true);
+          setRecordCreatedBy(record.createdBy || "");
+        } else {
+          const today = new Date().toISOString().slice(0, 10);
+          setForm((prev) => ({
+            ...prev,
+            plantId: prev.plantId || String(branchId) || "",
+            docNo: prev.docNo || generatedDocNo || "",
+            docDate: prev.docDate || today,
+          }));
+        }
+      } catch (error) {
+        console.error("Failed to initialize LC Invoice form:", error);
+        addToast("Failed to load LC Invoice data", "error");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -478,58 +743,50 @@ const LCInvoiceForm = ({ data, onBack }) => {
 
     setForm((prev) => {
       const next = { ...prev, [name]: type === "checkbox" ? checked : value };
-
-      // Customer selection fills name / CST / TIN / GSTN / GST state
       if (name === "customerId") {
-        const cust = CUSTOMER_OPTIONS.find((c) => c.value === value);
+        const cust = customerOptions.find(
+          (c) => String(c.value) === String(value),
+        );
         next.customerName = cust?.name || "";
-        next.cstNo = cust?.cstNo || "";
-        next.tinNo = cust?.tinNo || "";
-        next.gstnNo = cust?.gstnNo || "";
-        next.partyGstState = cust?.gstState || "";
       }
-
-      // LC PO selection fills LC PO date / PO no / PO date
-      if (name === "lcPoNo") {
-        const po = LC_PO_OPTIONS.find((p) => p.value === value);
-        next.lcPoDate = po?.lcPoDate || "";
-        next.poNo = po?.poNo || "";
-        next.poDate = po?.poDate || "";
-      }
-
       return next;
     });
-
-    // IGST toggle re-splits tax on every LC row
-    if (name === "isIgstAppl") {
-      setLcRows((rows) => rows.map((r) => recalcRow(r, value === "yes")));
-    }
   };
-
-  const isIgst = form.isIgstAppl === "yes";
 
   // LC rows
   const handleLcRowChange = (index, field, value) => {
     const updatedRows = [...lcRows];
     let row = { ...updatedRows[index], [field]: value };
 
-    if (field === "outgoingItemCode") {
-      const item = OUTGOING_ITEM_OPTIONS.find((i) => i.value === value);
+    if (field === "itemCode") {
+      const item = itemOptions.find((i) => String(i.value) === String(value));
       row = {
         ...row,
-        outgoingItemDescription: item?.description || "",
-        customerPartNo: item?.customerPartNo || "",
-        hsnSacCode: item?.hsn || "",
-        taxType: item?.taxType || "",
-        taxPercent: item?.taxPercent || "",
-        unit: item?.unit || "",
-        rate: item?.rate || "",
-        availableQty: item?.availableQty || "",
+        itemDescription: item?.description || "",
+        unit: item?.unitId || row.unit || "",
       };
     }
 
-    if (["outgoingItemCode", "qty", "rate", "taxPercent"].includes(field)) {
-      row = recalcRow(row, isIgst);
+    if (field === "taxCode") {
+      const tax = taxOptions.find((t) => String(t.value) === String(value));
+      if (tax) {
+        row = {
+          ...row,
+          taxPercent:
+            tax.percentage != null && tax.percentage !== ""
+              ? String(tax.percentage)
+              : row.taxPercent,
+          taxType: tax.taxType || row.taxType,
+        };
+      }
+    }
+
+    if (
+      ["itemCode", "qty", "rate", "taxCode", "taxPercent", "taxType"].includes(
+        field,
+      )
+    ) {
+      row = recalcRow(row);
     }
 
     updatedRows[index] = row;
@@ -541,27 +798,17 @@ const LCInvoiceForm = ({ data, onBack }) => {
     if (lcRows.length > 1) setLcRows(lcRows.filter((_, i) => i !== index));
   };
 
-  const getAvailableOutgoingItems = (currentIndex) => {
-    const selected = lcRows
-      .filter((_, i) => i !== currentIndex)
-      .map((r) => r.outgoingItemCode);
-    return OUTGOING_ITEM_OPTIONS.filter(
-      (item) => !selected.includes(item.value),
-    );
-  };
-
   // RM rows
   const handleRmRowChange = (index, field, value) => {
     const updatedRows = [...rmRows];
     let row = { ...updatedRows[index], [field]: value };
 
-    if (field === "rmItemCode") {
-      const item = RM_ITEM_OPTIONS.find((i) => i.value === value);
+    if (field === "itemCode") {
+      const item = itemOptions.find((i) => String(i.value) === String(value));
       row = {
         ...row,
-        rmItemDescription: item?.description || "",
-        itemType: item?.itemType || "",
-        unit: item?.unit || "",
+        itemDescription: item?.description || "",
+        unitLabel: item?.unitLabel || "",
       };
     }
 
@@ -572,13 +819,6 @@ const LCInvoiceForm = ({ data, onBack }) => {
   const handleAddRmRow = () => setRmRows([...rmRows, emptyRmRow()]);
   const handleRemoveRmRow = (index) => {
     if (rmRows.length > 1) setRmRows(rmRows.filter((_, i) => i !== index));
-  };
-
-  const getAvailableRmItems = (currentIndex) => {
-    const selected = rmRows
-      .filter((_, i) => i !== currentIndex)
-      .map((r) => r.rmItemCode);
-    return RM_ITEM_OPTIONS.filter((item) => !selected.includes(item.value));
   };
 
   // Tax rows
@@ -596,55 +836,138 @@ const LCInvoiceForm = ({ data, onBack }) => {
   const validate = () => {
     const errors = {};
     if (!form.plantId) errors.plantId = "Plant ID is required";
-    if (!form.department) errors.department = "Department is required";
     if (!form.customerId) errors.customerId = "Customer ID is required";
     setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
+    if (Object.keys(errors).length > 0) {
+      addToast("Please fill all mandatory fields", "error");
+      return false;
+    }
+    if (!lcRows.some((row) => row.itemCode)) {
+      addToast("Add at least one item in LC Details", "error");
+      return false;
+    }
+    return true;
   };
 
   // Totals
-  const lcAmountTotal = lcRows.reduce(
-    (s, r) => s + (parseFloat(r.amount) || 0),
-    0,
-  );
+  const lcAmountTotal = lcRows.reduce((s, r) => s + num(r.amount), 0);
   const lcGstTotal = lcRows.reduce(
-    (s, r) =>
-      s +
-      (parseFloat(r.sgstAmount) || 0) +
-      (parseFloat(r.cgstAmount) || 0) +
-      (parseFloat(r.igstAmount) || 0),
+    (s, r) => s + num(r.sgstAmount) + num(r.cgstAmount) + num(r.igstAmount),
     0,
   );
-  const otherTaxTotal = taxRows.reduce(
-    (s, r) => s + (parseFloat(r.amount) || 0),
-    0,
-  );
-  const freight = parseFloat(form.freight) || 0;
-  const grandTotal = lcAmountTotal + lcGstTotal + otherTaxTotal + freight;
+  const otherTaxTotal = taxRows.reduce((s, r) => s + num(r.amount), 0);
+  const fright = num(form.fright);
+  const grandTotal = lcAmountTotal + lcGstTotal + otherTaxTotal + fright;
 
   const handleSave = async () => {
     if (!validate()) return;
     setIsSubmitting(true);
 
-    const payload = {
-      ...form,
-      lcRows,
-      rmRows,
-      taxRows,
-      totalAmount: grandTotal.toFixed(2),
-      amountInWords: amountToWords(grandTotal),
-    };
-    console.log("Saving payload:", payload);
+    const isUpdate = recordId != null;
 
-    setTimeout(() => {
-      alert(
-        data
-          ? "LC Invoice Updated Successfully!"
-          : "LC Invoice Saved Successfully!",
-      );
+    const details = lcRows
+      .filter((row) => row.itemCode)
+      .map((row) => ({
+        amount: num(row.amount),
+        availableQty: num(row.availableQty),
+        cgstAmount: num(row.cgstAmount),
+        cgstRate: num(row.cgstRate),
+        igstAmount: num(row.igstAmount),
+        igstRate: num(row.igstRate),
+        noOfPackage: num(row.noOfPkg),
+        outGoingItemCode: toNumber(row.itemCode),
+        packageType: row.pkgType || "",
+        qty: num(row.qty),
+        rate: num(row.rate),
+        sgstAmount: num(row.sgstAmount),
+        sgstRate: num(row.sgstRate),
+        taxPercentage: num(row.taxPercent),
+        taxType: row.taxType || "",
+        unit: toNumber(row.unit),
+      }));
+
+    const consumedRm = rmRows
+      .filter((row) => row.itemCode)
+      .map((row) => ({
+        consumedQty: num(row.consumedQty),
+        item: toNumber(row.itemCode),
+      }));
+
+    const taxes = taxRows
+      .filter((row) => row.particulars || row.amount)
+      .map((row) => ({
+        amount: num(row.amount),
+        glAccountName: row.glAccountName || "",
+        particulars: row.particulars || "",
+      }));
+
+    const payload = {
+      ...(isUpdate ? { id: recordId } : {}),
+      active: recordActive,
+      amountInWords: amountToWords(grandTotal),
+      belongsTo: form.belongsTo || "",
+      branch: toNumber(form.plantId) || branchId,
+      createdBy: recordCreatedBy || localStorage.getItem("usersId") || "",
+      customerId: toNumber(form.customerId),
+      department: toNumber(form.department),
+      financialYear,
+      fright: fright,
+      indentNo: form.indentNo || "",
+      lcConsumedRMDetailsDTO: consumedRm,
+      lcInvoiceDetailsDTO: details,
+      lcInvoiceTaxDetailsDTO: taxes,
+      lcpoNo: form.lcPoNo || "",
+      location: toNumber(form.locationId),
+      modeOfTransport: form.modeOfTransport || "",
+      orgId: toNumber(orgId),
+      packagesType: form.packageType || "",
+      paymentTerms: form.paymentTerms || "",
+      pdiNo: form.pdiNo || "",
+      scheduleNo: form.scheduleNo || "",
+      stockPosting: form.stockPosting || "",
+      timeOfIssue: toDateTimeOut(form.timeOfIssue),
+      timeOfRemoval: toDateTimeOut(form.timeOfRemoval),
+      totalAmount: grandTotal,
+    };
+
+    console.log("LC Invoice Payload:", payload);
+
+    try {
+      const response = await lcInvoiceAPI.createUpdateLCInvoice(payload);
+      if (response?.status) {
+        addToast(
+          response?.paramObjectsMap?.message ||
+            (isUpdate
+              ? "LC Invoice updated successfully!"
+              : "LC Invoice created successfully!"),
+          "success",
+        );
+        onBack();
+      } else {
+        addToast(
+          response?.errors?.[0]?.shortMessage ||
+            response?.errors?.[0]?.longMessage ||
+            response?.message ||
+            "Failed to save LC Invoice.",
+          "error",
+        );
+      }
+    } catch (err) {
+      console.error("Save LC Invoice Error:", err);
+      if (err.response?.data) {
+        addToast(
+          err.response.data.message ||
+            err.response.data.statusMessage ||
+            err.response.data.error ||
+            JSON.stringify(err.response.data),
+          "error",
+        );
+      } else {
+        addToast(err.message || "Failed to save LC Invoice.", "error");
+      }
+    } finally {
       setIsSubmitting(false);
-      onBack();
-    }, 1000);
+    }
   };
 
   const tabButtonClass = (key) =>
@@ -668,6 +991,8 @@ const LCInvoiceForm = ({ data, onBack }) => {
   const cellInput = `${controlClasses} h-8 text-xs w-full min-w-[90px]`;
   const th = "p-1 text-left dark:text-gray-200";
   const readOnlyCell = "p-1 pt-2 dark:text-gray-300 text-right";
+  const rowClass =
+    "border-t border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors";
 
   return (
     <div className="p-2 max-w-7xl">
@@ -698,12 +1023,12 @@ const LCInvoiceForm = ({ data, onBack }) => {
             onChange={handleChange}
             error={fieldErrors.plantId}
             required
-            options={PLANT_OPTIONS}
+            options={plantOptions}
           />
           <Field
             label="LC Invoice No"
-            name="invoiceNo"
-            value={form.invoiceNo || "Auto"}
+            name="docNo"
+            value={loading ? "Generating..." : form.docNo || "Auto"}
             onChange={handleChange}
             disabled
           />
@@ -718,9 +1043,10 @@ const LCInvoiceForm = ({ data, onBack }) => {
           <Field
             type="date"
             label="Invoice Date"
-            name="invoiceDate"
-            value={form.invoiceDate}
+            name="docDate"
+            value={form.docDate}
             onChange={handleChange}
+            disabled
           />
 
           <Field
@@ -729,9 +1055,7 @@ const LCInvoiceForm = ({ data, onBack }) => {
             name="department"
             value={form.department}
             onChange={handleChange}
-            error={fieldErrors.department}
-            required
-            options={DEPARTMENT_OPTIONS}
+            options={departmentOptions}
           />
           <Field
             type="select"
@@ -741,7 +1065,7 @@ const LCInvoiceForm = ({ data, onBack }) => {
             onChange={handleChange}
             error={fieldErrors.customerId}
             required
-            options={CUSTOMER_OPTIONS.map(({ value, label }) => ({
+            options={customerOptions.map(({ value, label }) => ({
               value,
               label,
             }))}
@@ -759,45 +1083,24 @@ const LCInvoiceForm = ({ data, onBack }) => {
             name="indentNo"
             value={form.indentNo}
             onChange={handleChange}
-            options={INDENT_OPTIONS}
+            options={indentOptions}
           />
 
           <Field
-            label="CST No"
-            name="cstNo"
-            value={form.cstNo}
-            onChange={handleChange}
-            disabled
-          />
-          <Field
-            label="TIN No."
-            name="tinNo"
-            value={form.tinNo}
-            onChange={handleChange}
-            disabled
-          />
-          <Field
+            type="select"
             label="Schedule No."
             name="scheduleNo"
             value={form.scheduleNo}
             onChange={handleChange}
-            placeholder="Enter Schedule No."
+            options={scheduleOptions}
           />
-          <Field
-            type="date"
-            label="Schedule Date"
-            name="scheduleDate"
-            value={form.scheduleDate}
-            onChange={handleChange}
-          />
-
           <Field
             type="select"
             label="Location ID"
             name="locationId"
             value={form.locationId}
             onChange={handleChange}
-            options={LOCATION_OPTIONS}
+            options={locationOptions}
           />
           <Field
             type="select"
@@ -805,56 +1108,14 @@ const LCInvoiceForm = ({ data, onBack }) => {
             name="stockPosting"
             value={form.stockPosting}
             onChange={handleChange}
-            options={YES_NO_UPPER_OPTIONS}
+            options={STOCK_POSTING_OPTIONS}
           />
           <Field
-            type="select"
             label="LC PO No."
             name="lcPoNo"
             value={form.lcPoNo}
             onChange={handleChange}
-            options={LC_PO_OPTIONS.map(({ value, label }) => ({
-              value,
-              label,
-            }))}
-          />
-          <Field
-            type="date"
-            label="LC PO Date."
-            name="lcPoDate"
-            value={form.lcPoDate}
-            onChange={handleChange}
-          />
-
-          <Field
-            label="PartyGSTState"
-            name="partyGstState"
-            value={form.partyGstState}
-            onChange={handleChange}
-            disabled
-          />
-          <Field
-            type="select"
-            label="Tax Code"
-            name="taxCode"
-            value={form.taxCode}
-            onChange={handleChange}
-            options={TAX_CODE_OPTIONS}
-          />
-          <Field
-            type="date"
-            label="PO Date"
-            name="poDate"
-            value={form.poDate}
-            onChange={handleChange}
-          />
-          <Field
-            type="select"
-            label="IsIGSTAppl"
-            name="isIgstAppl"
-            value={form.isIgstAppl}
-            onChange={handleChange}
-            options={YES_NO_OPTIONS}
+            placeholder="Enter LC PO No."
           />
 
           <Field
@@ -865,27 +1126,12 @@ const LCInvoiceForm = ({ data, onBack }) => {
             placeholder="Enter PDI No"
           />
           <Field
-            label="PO No."
-            name="poNo"
-            value={form.poNo}
-            onChange={handleChange}
-            placeholder="Enter PO No."
-          />
-          <Field
-            label="GSTNNo"
-            name="gstnNo"
-            value={form.gstnNo}
-            onChange={handleChange}
-            disabled
-          />
-          <Field
             type="datetime-local"
             label="Time of Issue"
             name="timeOfIssue"
             value={form.timeOfIssue}
             onChange={handleChange}
           />
-
           <Field
             type="datetime-local"
             label="Time of Removal"
@@ -924,7 +1170,7 @@ const LCInvoiceForm = ({ data, onBack }) => {
             </div>
 
             <div className="overflow-x-auto rounded-md border border-gray-200 dark:border-gray-700">
-              <table className="w-full text-xs min-w-[2200px]">
+              <table className="w-full text-xs min-w-[1900px]">
                 <thead className="bg-gray-100 dark:bg-gray-700">
                   <tr>
                     <th className="p-1 text-center w-10 dark:text-gray-200">
@@ -933,14 +1179,11 @@ const LCInvoiceForm = ({ data, onBack }) => {
                     <th className={`${th} min-w-[130px]`}>
                       Outgoing Item Code *
                     </th>
-                    <th className={`${th} min-w-[180px]`}>
+                    <th className={`${th} min-w-[170px]`}>
                       Outgoing Item Description
                     </th>
-                    <th className={`${th} min-w-[120px]`}>
-                      Customer Part Number
-                    </th>
-                    <th className={`${th} min-w-[100px]`}>HSN_SAC_Code</th>
-                    <th className={`${th} min-w-[100px]`}>Tax Type</th>
+                    <th className={`${th} min-w-[90px]`}>Tax Type</th>
+                    <th className={`${th} min-w-[130px]`}>Tax Code</th>
                     <th className={`${th} min-w-[90px]`}>Tax (%)</th>
                     <th className={`${th} min-w-[90px]`}>Unit</th>
                     <th className={`${th} min-w-[100px]`}>Rate</th>
@@ -962,27 +1205,24 @@ const LCInvoiceForm = ({ data, onBack }) => {
                 </thead>
                 <tbody>
                   {lcRows.map((row, index) => (
-                    <tr
-                      key={row.id}
-                      className="border-t border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
-                    >
+                    <tr key={row.id} className={rowClass}>
                       <td className="p-1 text-center font-medium dark:text-gray-300">
                         {index + 1}
                       </td>
                       <td className="p-1">
                         <select
-                          value={row.outgoingItemCode}
+                          value={row.itemCode}
                           onChange={(e) =>
                             handleLcRowChange(
                               index,
-                              "outgoingItemCode",
+                              "itemCode",
                               e.target.value,
                             )
                           }
                           className={`${controlClasses} h-8 text-xs w-full min-w-[120px]`}
                         >
                           <option value="">Select</option>
-                          {getAvailableOutgoingItems(index).map((item) => (
+                          {itemOptions.map((item) => (
                             <option key={item.value} value={item.value}>
                               {item.label}
                             </option>
@@ -992,24 +1232,8 @@ const LCInvoiceForm = ({ data, onBack }) => {
                       <td className="p-1">
                         <input
                           type="text"
-                          value={row.outgoingItemDescription}
-                          className={`${controlClasses} h-8 text-xs w-full min-w-[170px]`}
-                          disabled
-                        />
-                      </td>
-                      <td className="p-1">
-                        <input
-                          type="text"
-                          value={row.customerPartNo}
-                          className={cellInput}
-                          disabled
-                        />
-                      </td>
-                      <td className="p-1">
-                        <input
-                          type="text"
-                          value={row.hsnSacCode}
-                          className={cellInput}
+                          value={row.itemDescription}
+                          className={`${controlClasses} h-8 text-xs w-full min-w-[160px]`}
                           disabled
                         />
                       </td>
@@ -1023,6 +1247,22 @@ const LCInvoiceForm = ({ data, onBack }) => {
                         >
                           <option value="">Select</option>
                           {TAX_TYPE_OPTIONS.map((t) => (
+                            <option key={t.value} value={t.value}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="p-1">
+                        <select
+                          value={row.taxCode}
+                          onChange={(e) =>
+                            handleLcRowChange(index, "taxCode", e.target.value)
+                          }
+                          className={`${controlClasses} h-8 text-xs w-full min-w-[120px]`}
+                        >
+                          <option value="">Select</option>
+                          {taxOptions.map((t) => (
                             <option key={t.value} value={t.value}>
                               {t.label}
                             </option>
@@ -1054,7 +1294,7 @@ const LCInvoiceForm = ({ data, onBack }) => {
                           className={`${controlClasses} h-8 text-xs w-full min-w-[80px]`}
                         >
                           <option value="">Select</option>
-                          {UNIT_OPTIONS.map((u) => (
+                          {unitOptions.map((u) => (
                             <option key={u.value} value={u.value}>
                               {u.label}
                             </option>
@@ -1077,8 +1317,16 @@ const LCInvoiceForm = ({ data, onBack }) => {
                         <input
                           type="number"
                           value={row.availableQty}
+                          onChange={(e) =>
+                            handleLcRowChange(
+                              index,
+                              "availableQty",
+                              e.target.value,
+                            )
+                          }
                           className={cellInput}
-                          disabled
+                          placeholder="0.00"
+                          step="0.01"
                         />
                       </td>
                       <td className="p-1">
@@ -1172,7 +1420,6 @@ const LCInvoiceForm = ({ data, onBack }) => {
                     <th className={`${th} min-w-[200px]`}>
                       RM Item Description
                     </th>
-                    <th className={`${th} min-w-[130px]`}>Item Type</th>
                     <th className={`${th} min-w-[90px]`}>Unit</th>
                     <th className={`${th} min-w-[110px]`}>Consumed Qty</th>
                     <th className="p-1 text-center w-10 dark:text-gray-200">
@@ -1182,27 +1429,24 @@ const LCInvoiceForm = ({ data, onBack }) => {
                 </thead>
                 <tbody>
                   {rmRows.map((row, index) => (
-                    <tr
-                      key={row.id}
-                      className="border-t border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
-                    >
+                    <tr key={row.id} className={rowClass}>
                       <td className="p-1 text-center font-medium dark:text-gray-300">
                         {index + 1}
                       </td>
                       <td className="p-1">
                         <select
-                          value={row.rmItemCode}
+                          value={row.itemCode}
                           onChange={(e) =>
                             handleRmRowChange(
                               index,
-                              "rmItemCode",
+                              "itemCode",
                               e.target.value,
                             )
                           }
                           className={`${controlClasses} h-8 text-xs w-full min-w-[120px]`}
                         >
                           <option value="">Select</option>
-                          {getAvailableRmItems(index).map((item) => (
+                          {itemOptions.map((item) => (
                             <option key={item.value} value={item.value}>
                               {item.label}
                             </option>
@@ -1212,7 +1456,7 @@ const LCInvoiceForm = ({ data, onBack }) => {
                       <td className="p-1">
                         <input
                           type="text"
-                          value={row.rmItemDescription}
+                          value={row.itemDescription}
                           className={`${controlClasses} h-8 text-xs w-full min-w-[190px]`}
                           disabled
                         />
@@ -1220,15 +1464,7 @@ const LCInvoiceForm = ({ data, onBack }) => {
                       <td className="p-1">
                         <input
                           type="text"
-                          value={row.itemType}
-                          className={cellInput}
-                          disabled
-                        />
-                      </td>
-                      <td className="p-1">
-                        <input
-                          type="text"
-                          value={row.unit ? row.unit.toUpperCase() : ""}
+                          value={row.unitLabel || ""}
                           className={cellInput}
                           disabled
                         />
@@ -1288,9 +1524,9 @@ const LCInvoiceForm = ({ data, onBack }) => {
                     <th className="p-1 text-center w-10 dark:text-gray-200">
                       S.No
                     </th>
-                    <th className={`${th} min-w-[180px]`}>Particulars</th>
+                    <th className={`${th} min-w-[220px]`}>Particulars</th>
                     <th className={`${th} min-w-[120px]`}>Amount</th>
-                    <th className={`${th} min-w-[180px]`}>GL Account Name</th>
+                    <th className={`${th} min-w-[200px]`}>GL Account Name</th>
                     <th className="p-1 text-center w-10 dark:text-gray-200">
                       Action
                     </th>
@@ -1298,15 +1534,13 @@ const LCInvoiceForm = ({ data, onBack }) => {
                 </thead>
                 <tbody>
                   {taxRows.map((row, index) => (
-                    <tr
-                      key={row.id}
-                      className="border-t border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
-                    >
+                    <tr key={row.id} className={rowClass}>
                       <td className="p-1 text-center font-medium dark:text-gray-300">
                         {index + 1}
                       </td>
                       <td className="p-1">
-                        <select
+                        <input
+                          type="text"
                           value={row.particulars}
                           onChange={(e) =>
                             handleTaxRowChange(
@@ -1315,15 +1549,9 @@ const LCInvoiceForm = ({ data, onBack }) => {
                               e.target.value,
                             )
                           }
-                          className={`${controlClasses} h-8 text-xs w-full min-w-[170px]`}
-                        >
-                          <option value="">-- Select --</option>
-                          {PARTICULARS_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          className={`${controlClasses} h-8 text-xs w-full min-w-[210px]`}
+                          placeholder="Enter Particulars"
+                        />
                       </td>
                       <td className="p-1">
                         <input
@@ -1338,7 +1566,8 @@ const LCInvoiceForm = ({ data, onBack }) => {
                         />
                       </td>
                       <td className="p-1">
-                        <select
+                        <input
+                          type="text"
                           value={row.glAccountName}
                           onChange={(e) =>
                             handleTaxRowChange(
@@ -1347,15 +1576,9 @@ const LCInvoiceForm = ({ data, onBack }) => {
                               e.target.value,
                             )
                           }
-                          className={`${controlClasses} h-8 text-xs w-full min-w-[170px]`}
-                        >
-                          <option value="">-- Select --</option>
-                          {GL_ACCOUNT_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          className={`${controlClasses} h-8 text-xs w-full min-w-[190px]`}
+                          placeholder="Enter GL Account Name"
+                        />
                       </td>
                       <td className="p-1 text-center">
                         <button
@@ -1381,15 +1604,15 @@ const LCInvoiceForm = ({ data, onBack }) => {
             <div className={fieldGrid}>
               <Field
                 label="Freight"
-                name="freight"
+                name="fright"
                 type="number"
                 step="0.01"
-                value={form.freight}
+                value={form.fright}
                 onChange={handleChange}
                 placeholder="0.00"
               />
               <Field
-                label="Payment ~Terms"
+                label="Payment Terms"
                 name="paymentTerms"
                 value={form.paymentTerms}
                 onChange={handleChange}
@@ -1404,12 +1627,11 @@ const LCInvoiceForm = ({ data, onBack }) => {
                 options={TRANSPORT_MODE_OPTIONS}
               />
               <Field
-                type="select"
                 label="Package Type"
                 name="packageType"
                 value={form.packageType}
                 onChange={handleChange}
-                options={PKG_TYPE_OPTIONS}
+                placeholder="Enter Package Type"
               />
               <Field
                 label="Total Amount"

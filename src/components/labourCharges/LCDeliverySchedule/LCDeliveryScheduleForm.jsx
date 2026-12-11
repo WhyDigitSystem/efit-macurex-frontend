@@ -1,5 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Save, X, Plus, Trash2 } from "lucide-react";
+import { useToast } from "../../Toast/ToastContext";
+import lcDeliveryScheduleAPI from "../../../api/LabourCharges/lcDeliveryScheduleAPI";
+import { branchAPI } from "../../../api/branchAPI";
 
 const controlClasses =
   "w-full h-[30px] px-2 rounded border text-xs leading-none transition-colors " +
@@ -86,13 +89,6 @@ const Field = ({
 const fieldGrid =
   "grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-2 items-start";
 
-// Dummy data for dropdowns
-const PLANT_OPTIONS = [
-  { value: "plant_001", label: "Plant 001" },
-  { value: "plant_002", label: "Plant 002" },
-  { value: "plant_003", label: "Plant 003" },
-];
-
 const MONTH_NAMES = [
   "January",
   "February",
@@ -107,10 +103,8 @@ const MONTH_NAMES = [
   "November",
   "December",
 ];
-const MONTH_OPTIONS = MONTH_NAMES.map((m) => ({
-  value: m.toLowerCase(),
-  label: m,
-}));
+
+const MONTH_OPTIONS = MONTH_NAMES.map((m) => ({ value: m, label: m }));
 
 const DAY_NAMES = [
   "Sunday",
@@ -122,81 +116,15 @@ const DAY_NAMES = [
   "Saturday",
 ];
 
-// Customer master - name fills automatically on selection
-const CUSTOMER_OPTIONS = [
-  { value: "cust_001", label: "CUST001", name: "ABC Appliances" },
-  { value: "cust_002", label: "CUST002", name: "Bosch Ltd" },
-  { value: "cust_003", label: "CUST003", name: "XYZ Industries" },
-];
-
-const LC_PO_OPTIONS = [
-  { value: "lcpo_001", label: "LC001" },
-  { value: "lcpo_002", label: "LC002" },
-  { value: "lcpo_003", label: "LC003" },
-];
-
-const ITEM_OPTIONS = [
-  {
-    value: "item_001",
-    label: "ITEM001",
-    description: "Housing Cover - Coated",
-    unit: "nos",
-    poQty: "500",
-    pendingQty: "320",
-  },
-  {
-    value: "item_002",
-    label: "ITEM002",
-    description: "Bracket Assembly - Plated",
-    unit: "nos",
-    poQty: "1200",
-    pendingQty: "900",
-  },
-  {
-    value: "item_003",
-    label: "ITEM003",
-    description: "Base Plate - Treated",
-    unit: "nos",
-    poQty: "300",
-    pendingQty: "300",
-  },
-  {
-    value: "item_004",
-    label: "ITEM004",
-    description: "Steel Sheet 1.2mm",
-    unit: "kg",
-    poQty: "800",
-    pendingQty: "450",
-  },
-];
-
-const BOM_ITEM_OPTIONS = [
-  {
-    value: "bom_001",
-    label: "BOMITEM001",
-    description: "Steel Sheet 1.2mm",
-    unit: "kg",
-  },
-  {
-    value: "bom_002",
-    label: "BOMITEM002",
-    description: "Aluminium Strip",
-    unit: "kg",
-  },
-  {
-    value: "bom_003",
-    label: "BOMITEM003",
-    description: "Powder Coat - Grey",
-    unit: "kg",
-  },
-];
-
-const UNIT_LABELS = {
-  nos: "NOS",
-  kg: "KG",
-  gms: "GMS",
-  ltr: "LTR",
-  mtr: "MTR",
+// Merge API-loaded values into existing options without duplicates
+const mergeOptions = (current, incoming) => {
+  const map = new Map(current.map((opt) => [String(opt.value), opt]));
+  (incoming || []).forEach((opt) => {
+    if (opt && opt.value != null && !map.has(String(opt.value))) {
+      map.set(String(opt.value), opt);
+    }
+  });
+  return Array.from(map.values());
 };
 
 const emptyScheduleRow = () => ({
@@ -205,6 +133,7 @@ const emptyScheduleRow = () => ({
   itemCode: "",
   itemDescription: "",
   unit: "",
+  unitLabel: "",
   poQty: "",
   pendingQty: "",
   plannedQty: "",
@@ -214,7 +143,7 @@ const emptyBomRow = () => ({
   id: Date.now() + Math.random(),
   itemCode: "",
   itemDescription: "",
-  unit: "",
+  unitLabel: "",
 });
 
 const emptyDeliveryRow = () => ({
@@ -226,7 +155,7 @@ const emptyDeliveryRow = () => ({
   deliveryQty: "",
 });
 
-// Derive Day No. (day of month), Week No. (week of month) and Day (weekday name) from a yyyy-mm-dd date
+// Derive Day No. (day of month), Week No. (week of month) and Day (weekday name)
 const deriveFromDate = (dateStr) => {
   if (!dateStr) return { dayNo: "", weekNo: "", day: "" };
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -238,6 +167,19 @@ const deriveFromDate = (dateStr) => {
   };
 };
 
+// API stores "MM-YYYY", the month input needs "YYYY-MM"
+const toMonthInput = (mmYYYY) => {
+  if (!mmYYYY) return "";
+  const match = /^(\d{1,2})-(\d{4})$/.exec(mmYYYY);
+  return match ? `${match[2]}-${match[1].padStart(2, "0")}` : mmYYYY;
+};
+
+const fromMonthInput = (yyyyMM) => {
+  if (!yyyyMM) return "";
+  const [y, m] = yyyyMM.split("-");
+  return m && y ? `${m}-${y}` : yyyyMM;
+};
+
 const TABS = [
   { key: "scheduleDetails", label: "1.1-Schedule Details" },
   { key: "bomDetails", label: "1.2-Bom Details" },
@@ -245,9 +187,25 @@ const TABS = [
 ];
 
 const LCDeliveryScheduleForm = ({ data, onBack }) => {
+  const [orgId] = useState(Number(localStorage.getItem("orgId")) || 0);
+  const [branchId] = useState(Number(localStorage.getItem("branchId")) || 0);
+  const { addToast } = useToast();
+
+  const financialYear = String(new Date().getFullYear());
+
   const [activeTab, setActiveTab] = useState("scheduleDetails");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+
+  const [plantOptions, setPlantOptions] = useState([]);
+  const [customerOptions, setCustomerOptions] = useState([]);
+  const [itemOptions, setItemOptions] = useState([]);
+  const [unitOptions, setUnitOptions] = useState([]);
+
+  const [recordId, setRecordId] = useState(data?.id ?? null);
+  const [recordActive, setRecordActive] = useState(data?.active ?? true);
+  const [recordCreatedBy, setRecordCreatedBy] = useState(data?.createdBy || "");
 
   const [form, setForm] = useState({
     plantId: data?.plantId || "",
@@ -255,7 +213,7 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
     monthOfSchedule: data?.monthOfSchedule || "",
     docDate: data?.docDate || "",
     customerId: data?.customerId || "",
-    monthYear: data?.monthYear || "",
+    monthYear: toMonthInput(data?.monthYear || ""),
     customerName: data?.customerName || "",
     remarks: data?.remarks || "",
   });
@@ -263,6 +221,237 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
   const [scheduleRows, setScheduleRows] = useState([emptyScheduleRow()]);
   const [bomRows, setBomRows] = useState([emptyBomRow()]);
   const [deliveryRows, setDeliveryRows] = useState([emptyDeliveryRow()]);
+
+  const initializedRef = useRef(false);
+
+  useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
+    const init = async () => {
+      setLoading(true);
+      try {
+        const [customers, items, branches, units] = await Promise.all([
+          lcDeliveryScheduleAPI.getCustomers(branchId, orgId).catch((e) => {
+            console.error("Failed to load customers:", e);
+            return [];
+          }),
+          lcDeliveryScheduleAPI.getItems(branchId, orgId).catch((e) => {
+            console.error("Failed to load items:", e);
+            return [];
+          }),
+          branchAPI.getBranchByOrgId(orgId).catch((e) => {
+            console.error("Failed to load branches:", e);
+            return [];
+          }),
+          lcDeliveryScheduleAPI.getUnits(orgId).catch((e) => {
+            console.error("Failed to load units:", e);
+            return [];
+          }),
+        ]);
+
+        const plantOpts = (branches || []).map((b) => ({
+          value: String(b.id),
+          label: b.branchName || b.branchCode || String(b.id),
+        }));
+
+        const customerOpts = (customers || []).map((c) => ({
+          value: String(c.id),
+          label: c.customerCode
+            ? `${c.customerCode} - ${c.customerName || ""}`
+            : c.customerName || String(c.id),
+          name: c.customerName || "",
+        }));
+
+        const itemOpts = (items || []).map((it) => ({
+          value: String(it.id),
+          label: it.itemCode
+            ? `${it.itemCode} - ${it.itemDescription || ""}`
+            : it.itemDescription || String(it.id),
+          description: it.itemDescription || "",
+          unitId:
+            it.primaryUnits?.id != null ? String(it.primaryUnits.id) : "",
+          unitLabel:
+            it.primaryUnits?.unitId ||
+            it.primaryUnits?.primaryUnit ||
+            it.primaryUnits?.unitDescription ||
+            "",
+        }));
+
+        const unitOpts = (units || []).map((u) => ({
+          value: String(u.id),
+          label:
+            u.unitName ||
+            u.unitDescription ||
+            u.unitId ||
+            u.primaryUnit ||
+            String(u.id),
+        }));
+
+        setPlantOptions(plantOpts);
+        setCustomerOptions(customerOpts);
+        setItemOptions(itemOpts);
+        setUnitOptions(unitOpts);
+
+        if (data?.id) {
+          const record = await lcDeliveryScheduleAPI.getLCDeliveryScheduleById(
+            data.id,
+          );
+          if (!record) return;
+
+          const cust = record.customerId || {};
+          if (cust.id != null) {
+            setCustomerOptions((prev) =>
+              mergeOptions(prev, [
+                {
+                  value: String(cust.id),
+                  label: cust.customerName || String(cust.id),
+                  name: cust.customerName || "",
+                },
+              ]),
+            );
+          }
+
+          if (record.branch?.id != null) {
+            setPlantOptions((prev) =>
+              mergeOptions(prev, [
+                {
+                  value: String(record.branch.id),
+                  label:
+                    record.branch.branchName ||
+                    record.branch.branchCode ||
+                    String(record.branch.id),
+                },
+              ]),
+            );
+          }
+
+          setForm({
+            plantId:
+              record.branch?.id != null ? String(record.branch.id) : "",
+            docNo: record.docId || "",
+            monthOfSchedule: record.monthOfSchedule || "",
+            docDate: record.docDate || "",
+            customerId: cust.id != null ? String(cust.id) : "",
+            monthYear: toMonthInput(record.monthYear || ""),
+            customerName: cust.customerName || "",
+            remarks: record.remarks || "",
+          });
+
+          const details = record.lcDeliveryScheduleDetailsResponseDTO || [];
+
+          const detailItemOpts = details
+            .filter((d) => d.item?.id != null)
+            .map((d) => ({
+              value: String(d.item.id),
+              label: d.item.itemCode
+                ? `${d.item.itemCode} - ${d.item.itemDescription || ""}`
+                : d.item.itemDescription || String(d.item.id),
+              description: d.item.itemDescription || "",
+              unitId: "",
+              unitLabel: d.item.unit || "",
+            }));
+          if (detailItemOpts.length > 0) {
+            setItemOptions((prev) => mergeOptions(prev, detailItemOpts));
+          }
+
+          const detailUnitOpts = details
+            .filter((d) => d.unit?.id != null)
+            .map((d) => ({
+              value: String(d.unit.id),
+              label: d.unit.unitId || String(d.unit.id),
+            }));
+          if (detailUnitOpts.length > 0) {
+            setUnitOptions((prev) => mergeOptions(prev, detailUnitOpts));
+          }
+
+          setScheduleRows(
+            details.length > 0
+              ? details.map((d, i) => ({
+                  id: d.id ?? Date.now() + i,
+                  lcPoNo: d.lcPONO || "",
+                  itemCode: d.item?.id != null ? String(d.item.id) : "",
+                  itemDescription: d.item?.itemDescription || "",
+                  unit: d.unit?.id != null ? String(d.unit.id) : "",
+                  unitLabel: d.unit?.unitId || d.item?.unit || "",
+                  poQty: d.poQty ?? "",
+                  pendingQty: d.pendingQty ?? "",
+                  plannedQty: d.plannedQty ?? "",
+                }))
+              : [emptyScheduleRow()],
+          );
+
+          const bom = record.lcDeliveryScheduleBOMResponseDTO || [];
+          const bomItemOpts = bom
+            .filter((b) => b.item?.id != null)
+            .map((b) => ({
+              value: String(b.item.id),
+              label: b.item.itemCode
+                ? `${b.item.itemCode} - ${b.item.itemDescription || ""}`
+                : b.item.itemDescription || String(b.item.id),
+              description: b.item.itemDescription || "",
+              unitId: "",
+              unitLabel: b.item.unit || "",
+            }));
+          if (bomItemOpts.length > 0) {
+            setItemOptions((prev) => mergeOptions(prev, bomItemOpts));
+          }
+
+          setBomRows(
+            bom.length > 0
+              ? bom.map((b, i) => ({
+                  id: b.id ?? Date.now() + i,
+                  itemCode: b.item?.id != null ? String(b.item.id) : "",
+                  itemDescription: b.item?.itemDescription || "",
+                  unitLabel: b.item?.unit || "",
+                }))
+              : [emptyBomRow()],
+          );
+
+          const planned = details.flatMap(
+            (d) => d.lcdeliverySchPlannedQtyResponseDTO || [],
+          );
+          setDeliveryRows(
+            planned.length > 0
+              ? planned.map((p, i) => ({
+                  id: p.id ?? Date.now() + i,
+                  dayNo: p.dayNo ?? "",
+                  deliveryDate: p.deliveryDate ?? "",
+                  weekNo: p.weekNo ?? "",
+                  day: p.day ?? "",
+                  deliveryQty: p.deliveryQty ?? "",
+                }))
+              : [emptyDeliveryRow()],
+          );
+
+          setRecordId(record.id ?? data.id);
+          setRecordActive(record.active ?? true);
+          setRecordCreatedBy(record.createdBy || "");
+        } else {
+          const docId = await lcDeliveryScheduleAPI.getLCDeliveryScheduleDocId(
+            financialYear,
+            orgId,
+          );
+
+          const today = new Date().toISOString().slice(0, 10);
+          setForm((prev) => ({
+            ...prev,
+            docNo: docId || prev.docNo,
+            plantId: prev.plantId || String(branchId) || "",
+            docDate: prev.docDate || today,
+          }));
+        }
+      } catch (error) {
+        console.error("Failed to initialize LC Delivery Schedule form:", error);
+        addToast("Failed to load LC Delivery Schedule data", "error");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -274,17 +463,18 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
     setForm((prev) => {
       const next = { ...prev, [name]: type === "checkbox" ? checked : value };
 
-      // Customer selection fills name
       if (name === "customerId") {
-        const cust = CUSTOMER_OPTIONS.find((c) => c.value === value);
+        const cust = customerOptions.find(
+          (c) => String(c.value) === String(value),
+        );
         next.customerName = cust?.name || "";
       }
 
-      // Month-Year picker keeps Month Of Schedule in step
       if (name === "monthYear" && value) {
         const monthIndex = parseInt(value.split("-")[1], 10) - 1;
-        next.monthOfSchedule =
-          MONTH_NAMES[monthIndex]?.toLowerCase() || prev.monthOfSchedule;
+        if (MONTH_NAMES[monthIndex]) {
+          next.monthOfSchedule = MONTH_NAMES[monthIndex];
+        }
       }
 
       return next;
@@ -297,14 +487,18 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
     let row = { ...updatedRows[index], [field]: value };
 
     if (field === "itemCode") {
-      const item = ITEM_OPTIONS.find((i) => i.value === value);
+      const item = itemOptions.find((i) => String(i.value) === String(value));
       row = {
         ...row,
         itemDescription: item?.description || "",
-        unit: item?.unit || "",
-        poQty: item?.poQty || "",
-        pendingQty: item?.pendingQty || "",
+        unit: item?.unitId || row.unit || "",
+        unitLabel: item?.unitLabel || row.unitLabel || "",
       };
+    }
+
+    if (field === "unit") {
+      const unit = unitOptions.find((u) => String(u.value) === String(value));
+      row.unitLabel = unit?.label || "";
     }
 
     updatedRows[index] = row;
@@ -324,11 +518,11 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
     let row = { ...updatedRows[index], [field]: value };
 
     if (field === "itemCode") {
-      const item = BOM_ITEM_OPTIONS.find((i) => i.value === value);
+      const item = itemOptions.find((i) => String(i.value) === String(value));
       row = {
         ...row,
         itemDescription: item?.description || "",
-        unit: item?.unit || "",
+        unitLabel: item?.unitLabel || "",
       };
     }
 
@@ -344,8 +538,10 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
   const getAvailableBomItems = (currentIndex) => {
     const selected = bomRows
       .filter((_, i) => i !== currentIndex)
-      .map((r) => r.itemCode);
-    return BOM_ITEM_OPTIONS.filter((item) => !selected.includes(item.value));
+      .map((r) => String(r.itemCode));
+    return itemOptions.filter(
+      (item) => !selected.includes(String(item.value)),
+    );
   };
 
   // Delivery rows
@@ -373,7 +569,15 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
     if (!form.plantId) errors.plantId = "Plant ID is required";
     if (!form.customerId) errors.customerId = "Customer ID is required";
     setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
+    if (Object.keys(errors).length > 0) {
+      addToast("Please fill all mandatory fields", "error");
+      return false;
+    }
+    if (!scheduleRows.some((row) => row.itemCode)) {
+      addToast("Add at least one item in Schedule Details", "error");
+      return false;
+    }
+    return true;
   };
 
   // Totals
@@ -390,18 +594,88 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
     if (!validate()) return;
     setIsSubmitting(true);
 
-    const payload = { ...form, scheduleRows, bomRows, deliveryRows };
-    console.log("Saving payload:", payload);
+    const isUpdate = Boolean(recordId);
 
-    setTimeout(() => {
-      alert(
-        data
-          ? "LC Delivery Schedule Updated Successfully!"
-          : "LC Delivery Schedule Saved Successfully!",
-      );
+    const plannedRows = deliveryRows
+      .filter((d) => d.deliveryQty !== "" && d.deliveryQty != null)
+      .map((d) => ({
+        dayNo: d.dayNo || "",
+        deliveryDate: d.deliveryDate || "",
+        weekNo: d.weekNo || "",
+        day: d.day || "",
+        deliveryQty: Number(d.deliveryQty) || 0,
+      }));
+
+    const details = scheduleRows
+      .filter((row) => row.itemCode)
+      .map((row, index) => ({
+        item: Number(row.itemCode) || 0,
+        lcDeliverySchPlannedQtyDetailsDTO: index === 0 ? plannedRows : [],
+        lcPONO: row.lcPoNo || "",
+        pendingQty: Number(row.pendingQty) || 0,
+        plannedQty: Number(row.plannedQty) || 0,
+        poQty: Number(row.poQty) || 0,
+        unit: Number(row.unit) || 0,
+      }));
+
+    const payload = {
+      ...(isUpdate ? { id: recordId } : {}),
+      active: recordActive,
+      branch: Number(form.plantId) || Number(branchId),
+      cancel: false,
+      createdBy: recordCreatedBy || localStorage.getItem("usersId") || "",
+      customerId: Number(form.customerId) || 0,
+      financialYear,
+      lcDeliveryScheduleBOMDetailsDTO: bomRows
+        .filter((row) => row.itemCode)
+        .map((row) => ({ item: Number(row.itemCode) || 0 })),
+      lcDeliveryScheduleDetailsDTO: details,
+      monthOfSchedule: form.monthOfSchedule || "",
+      monthYear: fromMonthInput(form.monthYear),
+      orgId: Number(orgId),
+      remarks: form.remarks || "",
+    };
+
+    console.log("LC Delivery Schedule Payload:", payload);
+
+    try {
+      const response =
+        await lcDeliveryScheduleAPI.createUpdateLCDeliverySchedule(payload);
+
+      if (response?.status) {
+        addToast(
+          response?.paramObjectsMap?.message ||
+            (isUpdate
+              ? "LC Delivery Schedule updated successfully!"
+              : "LC Delivery Schedule created successfully!"),
+          "success",
+        );
+        onBack();
+      } else {
+        addToast(
+          response?.errors?.[0]?.shortMessage ||
+            response?.errors?.[0]?.longMessage ||
+            response?.message ||
+            "Failed to save LC Delivery Schedule.",
+          "error",
+        );
+      }
+    } catch (err) {
+      console.error("Save LC Delivery Schedule Error:", err);
+      if (err.response?.data) {
+        addToast(
+          err.response.data.message ||
+            err.response.data.statusMessage ||
+            err.response.data.error ||
+            JSON.stringify(err.response.data),
+          "error",
+        );
+      } else {
+        addToast(err.message || "Failed to save LC Delivery Schedule.", "error");
+      }
+    } finally {
       setIsSubmitting(false);
-      onBack();
-    }, 1000);
+    }
   };
 
   const tabButtonClass = (key) =>
@@ -454,12 +728,12 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
             onChange={handleChange}
             error={fieldErrors.plantId}
             required
-            options={PLANT_OPTIONS}
+            options={plantOptions}
           />
           <Field
             label="Doc. No."
             name="docNo"
-            value={form.docNo || "Auto"}
+            value={loading ? "Generating..." : form.docNo || "Auto"}
             onChange={handleChange}
             disabled
           />
@@ -487,7 +761,7 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
             onChange={handleChange}
             error={fieldErrors.customerId}
             required
-            options={CUSTOMER_OPTIONS.map(({ value, label }) => ({
+            options={customerOptions.map(({ value, label }) => ({
               value,
               label,
             }))}
@@ -546,7 +820,7 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
                     <th className={`${th} min-w-[120px]`}>LC PO No.</th>
                     <th className={`${th} min-w-[130px]`}>Item Code *</th>
                     <th className={`${th} min-w-[200px]`}>Item Description</th>
-                    <th className={`${th} min-w-[80px]`}>Unit</th>
+                    <th className={`${th} min-w-[100px]`}>Unit</th>
                     <th className={`${th} min-w-[100px]`}>PO Qty</th>
                     <th className={`${th} min-w-[100px]`}>Pending Qty</th>
                     <th className={`${th} min-w-[100px]`}>Planned Qty</th>
@@ -562,7 +836,8 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
                         {index + 1}
                       </td>
                       <td className="p-1">
-                        <select
+                        <input
+                          type="text"
                           value={row.lcPoNo}
                           onChange={(e) =>
                             handleScheduleRowChange(
@@ -572,14 +847,8 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
                             )
                           }
                           className={`${controlClasses} h-8 text-xs w-full min-w-[110px]`}
-                        >
-                          <option value="">Select</option>
-                          {LC_PO_OPTIONS.map((p) => (
-                            <option key={p.value} value={p.value}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder="Enter LC PO No."
+                        />
                       </td>
                       <td className="p-1">
                         <select
@@ -594,7 +863,7 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
                           className={`${controlClasses} h-8 text-xs w-full min-w-[120px]`}
                         >
                           <option value="">Select</option>
-                          {ITEM_OPTIONS.map((item) => (
+                          {itemOptions.map((item) => (
                             <option key={item.value} value={item.value}>
                               {item.label}
                             </option>
@@ -610,27 +879,55 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
                         />
                       </td>
                       <td className="p-1">
-                        <input
-                          type="text"
-                          value={UNIT_LABELS[row.unit] || ""}
-                          className={`${controlClasses} h-8 text-xs w-full min-w-[70px]`}
-                          disabled
-                        />
+                        <select
+                          value={row.unit}
+                          onChange={(e) =>
+                            handleScheduleRowChange(
+                              index,
+                              "unit",
+                              e.target.value,
+                            )
+                          }
+                          className={`${controlClasses} h-8 text-xs w-full min-w-[90px]`}
+                        >
+                          <option value="">Select</option>
+                          {unitOptions.map((unit) => (
+                            <option key={unit.value} value={unit.value}>
+                              {unit.label}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td className="p-1">
                         <input
                           type="number"
                           value={row.poQty}
+                          onChange={(e) =>
+                            handleScheduleRowChange(
+                              index,
+                              "poQty",
+                              e.target.value,
+                            )
+                          }
                           className={cellInput}
-                          disabled
+                          placeholder="0.00"
+                          step="0.01"
                         />
                       </td>
                       <td className="p-1">
                         <input
                           type="number"
                           value={row.pendingQty}
+                          onChange={(e) =>
+                            handleScheduleRowChange(
+                              index,
+                              "pendingQty",
+                              e.target.value,
+                            )
+                          }
                           className={cellInput}
-                          disabled
+                          placeholder="0.00"
+                          step="0.01"
                         />
                       </td>
                       <td className="p-1">
@@ -733,7 +1030,7 @@ const LCDeliveryScheduleForm = ({ data, onBack }) => {
                       <td className="p-1">
                         <input
                           type="text"
-                          value={UNIT_LABELS[row.unit] || ""}
+                          value={row.unitLabel || ""}
                           className={cellInput}
                           disabled
                         />
